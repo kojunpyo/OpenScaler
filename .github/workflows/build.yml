@@ -47,6 +47,7 @@ jobs:
       # NuGet에서 ONNX Runtime(MIT)과 DirectML(앱과 함께 배포 허용)을 받고,
       # Hugging Face의 RIFE v4.26 학습 모델(MIT)을 tools/rife_export.py로 ONNX로 바꾼다.
       # 받는 파일은 모두 버전이나 커밋으로 고정하고 SHA-256을 확인한다 (같은 입력이면 같은 rife 폴더, 바뀐 파일은 멈춤).
+      # 변환 검사용 onnxruntime은 배포하는 DLL과 같은 버전으로 둔다 (1.32.0은 PyTorch와 차이가 0.016으로 검사 기준 0.01을 넘었다).
       - name: Prepare RIFE
         if: steps.rife-cache.outputs.cache-hit != 'true'
         shell: pwsh
@@ -73,7 +74,7 @@ jobs:
           Expand-Archive tmp/model.zip tmp/model
           $pkl = Get-ChildItem tmp/model -Recurse -Filter flownet.pkl | Where-Object { $_.FullName -notmatch "__MACOSX" } | Select-Object -First 1
           if (-not $pkl) { throw "flownet.pkl을 찾지 못했습니다" }
-          python -m pip install --quiet torch==2.15.0 onnx==1.23.2 onnxscript==0.7.2 onnxruntime==1.32.0
+          python -m pip install --quiet torch==2.15.0 onnx==1.23.2 onnxscript==0.7.2 onnxruntime==1.24.4
           python -I tools/rife_export.py $pkl.FullName rife/rife.onnx
           if ($LASTEXITCODE -ne 0) { throw "모델 변환 실패" }
           Get-Pinned https://raw.githubusercontent.com/hzwer/Practical-RIFE/7840e88fec61ada933b0d27775867b5851b64b44/LICENSE rife/LICENSE-RIFE.txt 7932FB49341512B959B1744A6D9CBB39E5A1EC89DA438A34D0454D5D8DF9FECD

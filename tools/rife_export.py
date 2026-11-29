@@ -120,6 +120,7 @@ def main():
         raise SystemExit(f"가중치가 모자랍니다: {result.missing_keys[:5]}")
     print("학습 전용 가중치 제외:", sorted({k.split(".")[0] for k in result.unexpected_keys}))
 
+    torch.manual_seed(0)  # 검사 입력을 고정해 같은 패키지면 같은 결과가 나오게 한다
     img0 = torch.rand(1, 3, 384, 640)
     img1 = torch.roll(img0, 8, 3)
     with torch.no_grad():
