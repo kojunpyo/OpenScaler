@@ -31,6 +31,20 @@ jobs:
       - name: Build
         run: cmake --build build
 
+      # 러너에는 GPU가 없으므로 소프트웨어 렌더러(WARP)로 프레임 생성 품질 하한과 학습 규칙을 확인한다 (--fg-citest).
+      # GUI 프로그램이라 끝날 때까지 기다리고 출력을 파일로 받는다.
+      - name: Frame generation test
+        shell: pwsh
+        run: |
+          $p = Start-Process build/OpenScaler.exe -ArgumentList "--no-gui", "--warp", "--fg-citest", "citest" -NoNewWindow -Wait -PassThru `
+            -RedirectStandardOutput citest-out.txt -RedirectStandardError citest-err.txt
+          Get-Content citest-out.txt, citest-err.txt -Encoding utf8
+          if ($p.ExitCode -ne 0) {
+            $failed = (Get-Content citest-out.txt -Encoding utf8 | Select-String "실패") -join " | "
+            Write-Output "::error::프레임 생성 시험 실패 (종료 코드 $($p.ExitCode)): $failed"
+            exit 1
+          }
+
       # rife 폴더는 버전과 변환 스크립트가 같으면 다시 만들지 않는다.
       - name: Cache RIFE
         id: rife-cache

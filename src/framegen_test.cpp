@@ -614,6 +614,170 @@ int RunFrameGenSelfTest(ID3D11Device* device, ID3D11DeviceContext* context, cons
     return 0;
 }
 
+// CI 시험: 자체 테스트의 일부를 작게(640x360) 돌려 하한과 비교하고, GPU가 필요 없는 학습 규칙을 확인한다.
+// GitHub 러너에는 GPU가 없으므로 --warp(소프트웨어 렌더러)와 함께 쓴다. 하나라도 어긋나면 1을 돌려준다.
+int RunFrameGenCiTest(ID3D11Device* device, ID3D11DeviceContext* context, const std::wstring& outDir)
+{
+    MakeDirectories(outDir);
+    int failures = 0;
+    auto check = [&](bool ok, const char* what) {
+        printf("  %s  %s\n", ok ? "통과" : "실패", what);
+        if (!ok) failures++;
+    };
+
+    // 1. 블록 매칭 보간 품질 (1칸: 이웃한 두 프레임 사이의 한가운데, dB) -----------------------
+    // 하한은 실제 GPU(GTX 1060)와 WARP에서 잰 값 중 낮은 쪽보다 1dB 낮게 둔다. 처리를 바꿔 점수가 바뀌면 함께 고친다.
+    // 움직이는 장면은 단순 블렌딩보다 1dB 넘게 좋아야 한다.
+    struct Floor { const char* key; double minDb; bool beatBlend; };
+    const Floor floors[] = {
+        // 2026-11-29: GPU 50.76 / 45.75 / 41.87 / 23.07 / 38.32 / 46.70, WARP 50.79 / 45.76 / 41.86 / 22.98 / 38.37 / 46.38
+        { "pan", 49.7, true }, { "pan_ui", 44.7, true }, { "sprites", 40.8, true }, { "rhythm", 22.0, true },
+        { "fast_pan", 37.3, true }, { "fade", 45.3, false },
+    };
+    NoiseTexture noise;
+    auto scenes = MakeScenes(noise);
+    FrameGen fg(device, context);
+    const int w = 640, h = 360;
+    const FgParams defaults;
+    std::ofstream csv(outDir + L"\\fg_citest.csv");
+    csv << "scene,blend_db,motion_db,floor_db\n";
+    printf("[CI 시험] 블록 매칭 보간 1칸 (%dx%d, dB)\n%-10s %9s %9s %9s\n", w, h, "장면", "블렌딩", "움직임", "하한");
+    for (auto& scene : scenes) {
+        const Floor* floor = nullptr;
+        for (auto& f : floors)
+            if (strcmp(f.key, scene.key) == 0) floor = &f;
+        double blend = 0, motion = 0;
+        for (int i = 0; i < kSamples; i++) {
+            const float base = 3.0f + i * 4.0f;
+            auto f0 = Render(scene.shade, base, w, h);
+            auto f1 = Render(scene.shade, base + 1, w, h);
+            auto middle = Render(scene.shade, base + 0.5f, w, h);
+            fg.TestLoadFrame(0, f0.data(), w, h);
+            fg.TestLoadFrame(1, f1.data(), w, h);
+            fg.TestLoadFrame(2, middle.data(), w, h);
+            blend += fg.TestBlendPsnr(0, 1, 2, 0.5f);
+            motion += fg.TestSynthPsnr(0, 1, 2, 0.5f, defaults, false, kInterval).psnr;
+        }
+        blend /= kSamples;
+        motion /= kSamples;
+        printf("%-10s %9.2f %9.2f %9.2f\n", scene.key, blend, motion, floor ? floor->minDb : 0.0);
+        csv << scene.key << "," << blend << "," << motion << "," << (floor ? floor->minDb : 0.0) << "\n";
+        if (!floor) continue;
+        if (floor->minDb > 0 && motion < floor->minDb) {
+            printf("  실패  %s: %.2fdB가 하한 %.2fdB보다 낮습니다\n", scene.key, motion, floor->minDb);
+            failures++;
+        }
+        if (floor->beatBlend && motion < blend + 1.0) {
+            printf("  실패  %s: 움직임 %.2fdB가 블렌딩 %.2fdB보다 1dB 넘게 좋지 않습니다\n", scene.key, motion, blend);
+            failures++;
+        }
+    }
+    fflush(stdout);
+
+    // 2. 장면 전환: 전환은 기준(0.45)을 넘고, 이동 장면은 넘지 않아야 한다 ------------------
+    printf("\n[CI 시험] 장면 전환 점수 (기준 0.45)\n");
+    auto extra = MakeExtraScenes(noise);
+    const SceneInfo* cut = nullptr;
+    for (auto& s : extra)
+        if (strcmp(s.key, "cut") == 0) cut = &s;
+    double worst = 0;
+    for (auto& scene : scenes) {
+        auto f0 = Render(scene.shade, 7.0f, w, h);
+        auto f1 = Render(scene.shade, 8.0f, w, h);
+        fg.TestLoadFrame(0, f0.data(), w, h);
+        fg.TestLoadFrame(1, f1.data(), w, h);
+        worst = std::max(worst, (double)fg.TestCutScore(0, 1, defaults));
+    }
+    double cutScore = 0;
+    if (cut) {
+        auto c0 = Render(cut->shade, 10.0f, w, h);
+        auto c1 = Render(cut->shade, 11.0f, w, h);
+        fg.TestLoadFrame(0, c0.data(), w, h);
+        fg.TestLoadFrame(1, c1.data(), w, h);
+        cutScore = fg.TestCutScore(0, 1, defaults);
+    }
+    printf("  전환 %.3f, 다른 장면 중 가장 높은 값 %.3f\n", cutScore, worst);
+    check(cut && cutScore > 0.45, "장면 전환을 잡는다");
+    check(worst <= 0.45, "이동 장면을 장면 전환으로 보지 않는다");
+
+    // 3. 프로필 저장과 불러오기 (GPU 필요 없음) ----------------------------------------------
+    printf("\n[CI 시험] 프로필 저장과 불러오기\n");
+    {
+        GameProfile saved;
+        saved.name = L"citest.exe";
+        saved.interp.params.cellPx = 8;
+        saved.interp.params.smoothness = 0.004f;
+        saved.interp.evalCount = 123;
+        saved.extrap.params.coarseRadius = 16;
+        saved.rife.evalCount = 45;
+        saved.rife.gain = 0.5f;
+        saved.rife.height = 256;
+        saved.rife.prefer = true;
+        saved.SetRegion(0.1f, 0.2f, 0.5f, 0.6f);
+        saved.stillBoxes.push_back({ 0.05f, 0.8f, 0.2f, 0.1f, 3.0f, 16.0f / 9.0f });
+        const std::wstring path = outDir + L"\\citest_profile.json";
+        check(saved.SaveTo(path), "저장");
+        GameProfile loaded;
+        loaded.name = saved.name;
+        check(loaded.Load(path), "불러오기");
+        check(loaded.interp.params.cellPx == 8 && std::fabs(loaded.interp.params.smoothness - 0.004f) < 1e-6f && loaded.interp.evalCount == 123,
+              "보간 학습값");
+        check(loaded.extrap.params.coarseRadius == 16, "외삽 학습값");
+        check(loaded.rife.evalCount == 45 && std::fabs(loaded.rife.gain - 0.5f) < 1e-4f && loaded.rife.height == 256 && loaded.rife.prefer,
+              "RIFE 채점");
+        check(loaded.HasRegion() && std::fabs(loaded.regionX - 0.1f) < 1e-4f && std::fabs(loaded.regionH - 0.6f) < 1e-4f, "프레임 생성 영역");
+        check(loaded.stillBoxes.size() == 1 && std::fabs(loaded.stillBoxes[0].x - 0.05f) < 1e-4f && loaded.stillBoxes[0].confidence == 3.0f,
+              "고정 UI 상자");
+    }
+
+    // 4. 고정 UI 상자 합치기 규칙 ---------------------------------------------------------------
+    printf("\n[CI 시험] 고정 UI 상자 합치기\n");
+    {
+        const float aspect = 16.0f / 9.0f;
+        const StillBox a = { 0.10f, 0.80f, 0.10f, 0.10f, 1, aspect };
+        const StillBox b = { 0.20f, 0.80f, 0.10f, 0.10f, 1, aspect };
+        GameProfile p;
+        auto session = [&](const std::vector<StillBox>& found, double moving) {
+            p.BeginStillSession();
+            p.UpdateStillSession(found, moving, aspect);
+        };
+        session({ a }, 30);
+        check(p.stillBoxes.size() == 1 && p.stillBoxes[0].confidence == 1, "새 상자는 확신도 1");
+        session({ { 0.101f, 0.80f, 0.10f, 0.10f, 1, aspect } }, 30);
+        check(p.stillBoxes.size() == 1 && p.stillBoxes[0].confidence == 2, "같은 자리면 확신도 +1");
+        session({}, 5);
+        check(p.stillBoxes.size() == 1 && p.stillBoxes[0].confidence == 2, "움직인 시간 20초 미만이면 그대로");
+        session({}, 30);
+        check(p.stillBoxes.size() == 1 && p.stillBoxes[0].confidence == 1, "확인되지 않으면 -1");
+        session({}, 30);
+        check(p.stillBoxes.empty(), "확신도 0이면 지움");
+
+        // 붙은 두 상자를 하나로 찾아도 두 상자의 확신도가 오르고 위치는 그대로다.
+        p.stillBoxes = { a, b };
+        session({ { 0.10f, 0.80f, 0.20f, 0.10f, 1, aspect } }, 30);
+        bool ok = p.stillBoxes.size() == 2;
+        for (auto& s : p.stillBoxes) ok = ok && s.confidence == 2 && std::fabs(s.w - 0.10f) < 1e-4f;
+        check(ok, "붙은 상자: 두 상자 모두 +1, 넓어지지 않음");
+    }
+
+    // 5. RIFE 선택 규칙 ----------------------------------------------------------------------
+    printf("\n[CI 시험] RIFE 선택\n");
+    {
+        RifeLearner r;
+        const int quality = 384;
+        for (int i = 0; i < kRifeMinEvals - 1; i++) r.AddEvaluation(31.0f, 30.0f, r.Wanted(quality), quality, true);
+        check(!r.prefer, "채점이 30회가 되기 전에는 블록 매칭");
+        r.AddEvaluation(31.0f, 30.0f, r.Wanted(quality), quality, true);
+        check(r.prefer, "30회에서 RIFE가 0.3dB 넘게 좋으면 RIFE");
+        for (int i = 0; i < 60; i++) r.AddEvaluation(29.0f, 30.0f, r.Wanted(quality), quality, true);
+        check(!r.prefer, "RIFE가 나빠지면 블록 매칭으로 돌아감");
+    }
+
+    printf("\n[CI 시험] %s (실패 %d)\n", failures ? "실패" : "통과", failures);
+    fflush(stdout);
+    return failures ? 1 : 0;
+}
+
 int RunFrameGenRegionTest(ID3D11Device* device, ID3D11DeviceContext* context, const std::wstring& outDir)
 {
     MakeDirectories(outDir);

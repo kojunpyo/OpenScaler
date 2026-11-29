@@ -985,6 +985,8 @@ OpenScaler.exe --target "창 제목 일부" --mode 4 --sharp 0.5 --fg --duration
 | `--slowmo-seconds` | 슬로모션 테스트의 녹화 길이 (1\~3초) |
 | `--slowmo-dump` | 슬로모션 테스트에서 만든 프레임을 지정한 폴더에 BMP로 저장 |
 | `--fg-selftest` | 계산으로 만든 영상으로 프레임 생성 품질을 재서 지정한 폴더에 저장하고 종료 |
+| `--fg-citest` | 자동 빌드(CI)의 시험: 프레임 생성 품질을 하한과 비교하고 학습 규칙(프로필 저장, 고정 UI 상자, RIFE 선택)을 확인한다. 하나라도 어긋나면 종료 코드 1 |
+| `--warp` | GPU 대신 소프트웨어 렌더러(WARP)를 쓴다. GPU가 없는 CI에서 `--fg-citest`와 함께 쓴다 |
 | `--rife-bench` | RIFE 신경망 시간을 입력 크기별로 재서 지정한 폴더에 저장하고 종료. 환경 변수 `OPENSCALER_RIFE_PROFILE`에 파일 이름 앞부분을 주면 ONNX Runtime 연산별 기록도 남김 |
 | `--fg-gaptest` | `--slowmo-dump`로 저장한 게임 프레임을 2\~8칸 건너뛰어 생성하고, 건너뛴 게임 프레임과 비교해 두 번째 폴더에 저장하고 종료. 세 번째로 프로필(.json)을 주면 그 학습된 설정도 비교 |
 | `--fg-seqtest` | `--slowmo-dump`로 저장한 게임 프레임을 한 장씩 건너뛰어 실제 순서대로 넣고, 건너뛴 장과 비교해 두 번째 폴더에 저장하고 종료. `--seq-modes 0,11,27`(비교할 처리 조합), `--seq-box 이름:x,y,w,h`(따로 잴 곳), `--seq-loops`(녹화 반복), `--seq-save`(저장할 쌍), `--seq-profile`(고정 UI 상자를 읽고 합쳐 저장할 프로필) |
@@ -1021,7 +1023,7 @@ OpenScaler.exe --target "창 제목 일부" --mode 4 --sharp 0.5 --fg --duration
 | | [`src/rife.*`](src/rife.cpp) | RIFE 신경망 실행 (ONNX Runtime을 실행 중에 불러옴) |
 | | [`src/game_profile.*`](src/game_profile.cpp) | 게임별 학습: 설정 자동 조정, 화면 지도, `profiles/*.json` 저장 |
 | 설정 창 | [`src/gui.*`](src/gui.cpp) | Dear ImGui로 그린 설정 창 |
-| 테스트 | [`src/framegen_test.*`](src/framegen_test.cpp) | 자체 테스트 (`--fg-selftest`, `--fg-gaptest`, `--fg-seqtest`, `--fg-featuretest`, `--rife-bench`) |
+| 테스트 | [`src/framegen_test.*`](src/framegen_test.cpp) | 자체 테스트 (`--fg-selftest`, `--fg-citest`, `--fg-gaptest`, `--fg-seqtest`, `--fg-featuretest`, `--rife-bench`) |
 | | [`tools/test/`](tools/test) | 수동 테스트 스크립트 |
 | 도구 | [`tools/make_icon.ps1`](tools/make_icon.ps1), [`tools/rife_export.py`](tools/rife_export.py) | 로고와 아이콘 생성, RIFE 모델을 ONNX로 변환 |
 | 외부 코드 | [`third_party/`](third_party) | FSR 1.0 헤더, Dear ImGui 1.91.5, ONNX Runtime 헤더, Neo둥근모 Pro 글꼴 (모두 수정 없음) |

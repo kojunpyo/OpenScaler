@@ -219,6 +219,7 @@ static void RecoverMouseSpeed()
 
 // D3D 공용 리소스
 static com_ptr<ID3D11Device> g_device;
+static bool g_useWarp = false;  // --warp: GPU 대신 소프트웨어 렌더러(WARP)로 만든다 (GPU가 없는 CI에서 시험할 때)
 static com_ptr<ID3D11DeviceContext> g_ctx;
 static wgd3d::IDirect3DDevice g_winrtDevice{ nullptr };
 static com_ptr<ID3D11VertexShader> g_vs;
@@ -347,7 +348,7 @@ struct ScalingSession {
     bool fgWasOn = false;
     Clock::time_point profileSaveTime;
 };
-static ScalingSession* g_scaling = nullptr;
+static std::unique_ptr<ScalingSession> g_scaling;
 
 // ---------------------------------------------------------------------------
 // 초기화
@@ -395,7 +396,7 @@ static com_ptr<ID3D11ShaderResourceView> CreatePixelSrv(const std::vector<uint32
 static void InitD3D()
 {
     D3D_FEATURE_LEVEL levels[] = { D3D_FEATURE_LEVEL_11_1, D3D_FEATURE_LEVEL_11_0 };
-    check_hresult(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, D3D11_CREATE_DEVICE_BGRA_SUPPORT,
+    check_hresult(D3D11CreateDevice(nullptr, g_useWarp ? D3D_DRIVER_TYPE_WARP : D3D_DRIVER_TYPE_HARDWARE, nullptr, D3D11_CREATE_DEVICE_BGRA_SUPPORT,
                                     levels, ARRAYSIZE(levels), D3D11_SDK_VERSION, g_device.put(), nullptr, g_ctx.put()));
 
     // Windows.Graphics.Capture는 WinRT 형식의 D3D 디바이스를 요구한다.
@@ -743,7 +744,7 @@ static void RegionEditBegin(const float* initial = nullptr)
         RegisterClassExW(&wc);
         registered = true;
     }
-    const ScalingSession* s = g_scaling;
+    const ScalingSession* s = g_scaling.get();
     g_region.area = s->dstScreen;
     const int w = s->dstScreen.right - s->dstScreen.left, h = s->dstScreen.bottom - s->dstScreen.top;
     // 프레임 생성이 거절하는 크기(원본 64픽셀)보다 작게 줄이지 못하게 한다.
@@ -1043,7 +1044,7 @@ static void StopScaling()
     if (g_scaling->cursorMapped) {
         POINT p;
         GetCursorPos(&p);
-        ReleaseCursor(g_scaling, SrcToDst(g_scaling, ClampToRect(p, g_scaling->srcScreen)));
+        ReleaseCursor(g_scaling.get(), SrcToDst(g_scaling.get(), ClampToRect(p, g_scaling->srcScreen)));
     }
     ShowSystemCursor(true);
     RestoreMouseSpeed();
@@ -1063,8 +1064,7 @@ static void StopScaling()
     g_ctx->Flush();
     if (g_scaling->frameWaitable) CloseHandle(g_scaling->frameWaitable);
     if (g_scaling->overlay) DestroyWindow(g_scaling->overlay);
-    delete g_scaling;
-    g_scaling = nullptr;
+    g_scaling.reset();
     printf("\n[중지] 스케일링을 종료했습니다.\n");
 }
 
@@ -1133,7 +1133,7 @@ static void StartScaling(HWND target)
     wchar_t title[256] = {};
     GetWindowTextW(target, title, ARRAYSIZE(title));
 
-    auto s = new ScalingSession();
+    auto s = std::make_unique<ScalingSession>();  // 준비 중에 실패(예외)해도 지워진다
     s->target = target;
 
     // 게임별 프로필: 실행 파일 이름으로 구분한다.
@@ -1212,7 +1212,7 @@ static void StartScaling(HWND target)
 
     s->session.StartCapture();
     s->statTime = Clock::now();
-    g_scaling = s;
+    g_scaling = std::move(s);
     // 모니터가 하나여도 설정을 바꿀 수 있게 메뉴를 열고, 프레임 생성 영역을 지정할지 묻는다.
     if (g_autoOverlay) {
         SetOverlayMenu(true);
@@ -1221,7 +1221,7 @@ static void StartScaling(HWND target)
 
     char titleUtf8[768] = {};
     WideCharToMultiByte(CP_UTF8, 0, title, -1, titleUtf8, sizeof(titleUtf8), nullptr, nullptr);
-    printf("\n[시작] \"%s\" -> %dx%d 전체화면\n", titleUtf8, s->outW, s->outH);
+    printf("\n[시작] \"%s\" -> %dx%d 전체화면\n", titleUtf8, g_scaling->outW, g_scaling->outH);
 }
 
 // ---------------------------------------------------------------------------
@@ -1621,7 +1621,7 @@ static bool g_stopAfterFrame = false;
 
 static void RenderFrame()
 {
-    auto s = g_scaling;
+    auto s = g_scaling.get();
     bool newFrame = false;
     double frameTime = 0;
 
@@ -2215,6 +2215,7 @@ int wmain(int argc, wchar_t** argv)
     std::wstring regionBenchDump, regionBenchOut;
     float regionBench[4] = { 0.25f, 0.0f, 0.5f, 1.0f };
     std::wstring importProfile, exportProfileName, exportProfileFile;  // 학습 데이터 공유 (설정 창 버튼과 같다)
+    std::wstring fgCiTestDir;
     std::wstring fgSelfTestDir, rifeBenchDir, fgGapTestDump, fgGapTestOut, fgGapTestProfile, fgSeqTestDump, fgSeqTestOut;
     SeqTestOptions seqOptions;
     std::wstring fgLearnTestDump, fgLearnTestOut, fgLearnTestProfile;
@@ -2245,6 +2246,8 @@ int wmain(int argc, wchar_t** argv)
         else if (a == L"--compare") g_settings.compare = true;
         else if (a == L"--cursor-speed") g_settings.adjustCursorSpeed = true;
         else if (a == L"--fg-selftest" && i + 1 < argc) fgSelfTestDir = argv[++i];
+        else if (a == L"--fg-citest" && i + 1 < argc) fgCiTestDir = argv[++i];
+        else if (a == L"--warp") g_useWarp = true;
         else if (a == L"--fg-regiontest" && i + 1 < argc) fgRegionTestDir = argv[++i];
         else if (a == L"--fg-pacetest" && i + 1 < argc) fgPaceTestDir = argv[++i];
         else if (a == L"--fg-featuretest" && i + 1 < argc) fgFeatureTestDir = argv[++i];
@@ -2351,7 +2354,8 @@ int wmain(int argc, wchar_t** argv)
 
     int exitCode = 0;
     try {
-        if (!wgc::GraphicsCaptureSession::IsSupported()) {
+        // CI 시험은 캡처를 쓰지 않으므로 캡처 지원을 확인하지 않는다 (서버 러너에서 메시지 상자가 떠 멈추지 않게).
+        if (fgCiTestDir.empty() && !wgc::GraphicsCaptureSession::IsSupported()) {
             MessageBoxW(nullptr, L"이 시스템은 화면 캡처(Windows.Graphics.Capture)를 지원하지 않습니다.\n"
                                  L"Windows 10 1903 이상이 필요합니다.", L"OpenScaler", MB_ICONERROR);
             return 1;
@@ -2361,6 +2365,11 @@ int wmain(int argc, wchar_t** argv)
         printf("설정 파일: %s\n현재 설정: %s, 샤픈 %.1f, 정수배 %s\n\n", winrt::to_string(g_settingsPath).c_str(),
                kModeNames[g_settings.mode], g_settings.sharpness, g_settings.integerScale ? "ON" : "OFF");
         InitD3D();
+        if (!fgCiTestDir.empty()) {
+            exitCode = RunFrameGenCiTest(g_device.get(), g_ctx.get(), fgCiTestDir);
+            MagUninitialize();
+            return exitCode;
+        }
         if (!fgSelfTestDir.empty()) {
             exitCode = RunFrameGenSelfTest(g_device.get(), g_ctx.get(), fgSelfTestDir);
             MagUninitialize();

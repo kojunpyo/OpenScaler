@@ -8,6 +8,9 @@
 // 계산으로 만든 영상으로 프레임 생성 품질과 GPU 시간을 재서 outDir에 저장한다.
 int RunFrameGenSelfTest(ID3D11Device* device, ID3D11DeviceContext* context, const std::wstring& outDir);
 
+// CI 시험 (--fg-citest 폴더, GPU가 없으면 --warp): 자체 테스트의 일부를 하한과 비교하고 학습 규칙을 확인한다. 실패하면 1.
+int RunFrameGenCiTest(ID3D11Device* device, ID3D11DeviceContext* context, const std::wstring& outDir);
+
 // 슬로모션 덤프(--slowmo-dump)의 진짜 프레임으로 간격별 생성 품질을 잰다. 가운데 진짜 프레임이 정답이다.
 // profilePath를 주면 그 게임 프로필의 학습된 설정과 화면 지도를 기본값과 비교한다.
 int RunFrameGenGapTest(ID3D11Device* device, ID3D11DeviceContext* context, const std::wstring& dumpDir, const std::wstring& outDir,

@@ -35,7 +35,7 @@ cmd /c "chcp 949 >nul && `"$vs\VC\Auxiliary\Build\vcvars64.bat`" >nul 2>&1 && cm
 - `src/gui.cpp`: 설정 창 (Dear ImGui 1.91.5). 확대 화면 위 메뉴(Alt+Shift+M)도 그린다: ImGui 컨텍스트를 하나 더 두고 글꼴 아틀라스를 함께 쓰며, 설정 구역은 `DrawSettingsBoxes`를 같이 쓴다. 메뉴 입력은 Win32 백엔드 없이 오버레이 창 프로시저가 `GuiOverlayMouse`로 넘긴다
 - `src/shaders.h`: 실행 중에 컴파일하는 HLSL (업스케일, 샤프닝, 커서)
 - `src/framegen.*`, `src/framegen_shaders.h`: 프레임 생성 (움직임 추정, 합성, 표시 시점, 채점)
-- `src/framegen_test.*`: 프레임 생성 자체 테스트 (`--fg-selftest 폴더`, 화면과 마우스를 쓰지 않음). 1.6.0 처리는 `--fg-featuretest 폴더`(계산 장면), `--fg-seqtest 덤프 출력`(녹화를 실제 순서로 넣어 처리 조합 비교, `--seq-modes`, `--seq-box`, `--seq-loops`, `--seq-save`, `--seq-profile`). RIFE 속도는 `--rife-bench 폴더`, 영역 결과는 `--fg-regiontest 폴더`, 영역 계산 시간은 `--fg-regionbench 덤프 폴더 [x,y,w,h]`
+- `src/framegen_test.*`: 프레임 생성 자체 테스트 (`--fg-selftest 폴더`, 화면과 마우스를 쓰지 않음). CI는 `--warp --fg-citest 폴더`(640x360 품질 하한, 장면 전환, 프로필 저장, 상자 합치기, RIFE 선택, 실패하면 1)를 돌린다. 하한은 GPU와 WARP 중 낮은 값보다 1dB 낮게 두었고(2026-11-29, 둘 차이는 0.3dB 안), 처리를 바꿔 점수가 바뀌면 함께 고친다. 1.6.0 처리는 `--fg-featuretest 폴더`(계산 장면), `--fg-seqtest 덤프 출력`(녹화를 실제 순서로 넣어 처리 조합 비교, `--seq-modes`, `--seq-box`, `--seq-loops`, `--seq-save`, `--seq-profile`). RIFE 속도는 `--rife-bench 폴더`, 영역 결과는 `--fg-regiontest 폴더`, 영역 계산 시간은 `--fg-regionbench 덤프 폴더 [x,y,w,h]`
 - `src/game_profile.*`: 게임별 프로필 (설정 자동 조정, 화면 지도, 고정 UI 상자 `stillBoxes`, `profiles/*.json`)
 - `src/rife.*`: RIFE 실행 (실행 파일 옆 `rife` 폴더의 ONNX Runtime과 모델을 실행 중에 불러옴). `tools/rife_export.py`: 모델 변환
 - `src/fsr.hlsl`, `src/fsr_constants.*`: FSR 1.0. fxc로 빌드 때 컴파일
