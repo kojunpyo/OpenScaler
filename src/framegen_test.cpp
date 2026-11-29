@@ -1478,7 +1478,7 @@ int RunFrameGenPaceTest(ID3D11Device* device, ID3D11DeviceContext* context, cons
         return tex;
     };
 
-    std::ofstream csv(outDir + L"\fg_pace.csv");
+    std::ofstream csv(outDir + L"\\fg_pace.csv");
     csv << "features,refresh_hz,drop_every,game_fps,generated_pct,step_error_pct,stalls_per_min,backs_per_min,jumps_per_min\n";
     printf("[표시 간격] 화면마다 보여 준 게임 속 시간의 걸음 (이상적으로는 화면 한 칸만큼씩)\n");
     printf("%6s %8s %8s %6s %10s %12s %10s %10s %10s\n", "처리", "주사율", "게임fps", "빠뜨림", "생성 비율", "걸음 오차", "멈춤/분", "뒤로/분", "건너뜀/분");

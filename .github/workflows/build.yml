@@ -14,12 +14,19 @@ jobs:
   build:
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       # cl, fxc, Windows SDK 경로를 설정한다 (x64 Native Tools Command Prompt와 같은 환경).
-      - uses: ilammy/msvc-dev-cmd@v1
-        with:
-          arch: x64
+      # 전에 쓰던 ilammy/msvc-dev-cmd는 Node 20에 머물러 있어, vcvars64.bat의 환경 변수를 직접 다음 단계로 넘긴다.
+      - name: Set up MSVC
+        shell: pwsh
+        run: |
+          $vs = & "${env:ProgramFiles(x86)}/Microsoft Visual Studio/Installer/vswhere.exe" -latest -products * `
+            -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          if (-not $vs) { throw "Visual Studio를 찾지 못했습니다" }
+          $vars = cmd /c "`"$vs/VC/Auxiliary/Build/vcvars64.bat`" >nul && set"
+          if ($LASTEXITCODE -ne 0) { throw "vcvars64.bat 실패" }
+          $vars | Where-Object { $_ -match '^[^=]+=' } | Out-File $env:GITHUB_ENV -Append -Encoding utf8
 
       # PR로 올라온 공유 학습 데이터의 형식을 확인한다 (docs/sharing-profiles.md).
       - name: Check shared profiles
@@ -48,12 +55,12 @@ jobs:
       # rife 폴더는 버전과 변환 스크립트가 같으면 다시 만들지 않는다.
       - name: Cache RIFE
         id: rife-cache
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: rife
           key: rife-ort1.24.4-dml1.15.4-v4.26-pinned1-${{ hashFiles('tools/rife_export.py') }}
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         if: steps.rife-cache.outputs.cache-hit != 'true'
         with:
           python-version: "3.14"
@@ -111,7 +118,7 @@ jobs:
           Copy-Item third_party/neodgm/OFL.txt dist/OpenScaler/LICENSE-NeoDunggeunmo-OFL.txt
           Compress-Archive -Path dist/OpenScaler -DestinationPath dist/OpenScaler-windows-x64.zip
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: OpenScaler-windows-x64
           path: dist/OpenScaler-windows-x64.zip
@@ -123,11 +130,11 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: OpenScaler-windows-x64
 
-      - uses: softprops/action-gh-release@v2
+      - uses: softprops/action-gh-release@v3
         with:
           files: OpenScaler-windows-x64.zip
           generate_release_notes: true
