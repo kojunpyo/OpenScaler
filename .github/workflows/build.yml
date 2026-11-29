@@ -54,6 +54,8 @@ jobs:
         run: |
           $ErrorActionPreference = "Stop"
           $ProgressPreference = "SilentlyContinue"
+          # 실패 이유를 annotation으로 남긴다 (로그는 로그인해야 보이지만 annotation은 공개 API로 보인다).
+          trap { Write-Output "::error::$($_.Exception.Message)"; break }
           New-Item -ItemType Directory -Force rife, tmp | Out-Null
           function Get-Pinned($url, $out, $sha256) {
             Invoke-WebRequest $url -OutFile $out
@@ -75,8 +77,10 @@ jobs:
           $pkl = Get-ChildItem tmp/model -Recurse -Filter flownet.pkl | Where-Object { $_.FullName -notmatch "__MACOSX" } | Select-Object -First 1
           if (-not $pkl) { throw "flownet.pkl을 찾지 못했습니다" }
           python -m pip install --quiet torch==2.15.0 onnx==1.23.2 onnxscript==0.7.2 onnxruntime==1.24.4
-          python -I tools/rife_export.py $pkl.FullName rife/rife.onnx
-          if ($LASTEXITCODE -ne 0) { throw "모델 변환 실패" }
+          if ($LASTEXITCODE -ne 0) { throw "pip 설치 실패" }
+          $log = python -I tools/rife_export.py $pkl.FullName rife/rife.onnx 2>&1 | ForEach-Object { "$_" }
+          $log
+          if ($LASTEXITCODE -ne 0) { throw "모델 변환 실패: $(($log | Select-Object -Last 4) -join ' | ')" }
           Get-Pinned https://raw.githubusercontent.com/hzwer/Practical-RIFE/7840e88fec61ada933b0d27775867b5851b64b44/LICENSE rife/LICENSE-RIFE.txt 7932FB49341512B959B1744A6D9CBB39E5A1EC89DA438A34D0454D5D8DF9FECD
           Get-ChildItem rife | Select-Object Name, Length
 
