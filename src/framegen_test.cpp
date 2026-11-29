@@ -409,40 +409,6 @@ void RunFeatureTests(FrameGen& fg, const std::vector<SceneInfo>& scenes, const s
            cutScore > 0.45 && worst <= 0.45 ? "통과" : "실패");
     csv << "cut,cut,1," << cutScore << ",,,\n";
     fflush(stdout);
-
-    // 밝기 변화: 제자리 상관 보정 끔 / 켬. 다른 장면이 나빠지지 않는지도 본다 (4칸은 긴 간격 설정).
-    // 판정 글자(FG_FEATURE_POP): 제자리 상관 기준을 0.9에서 0.6으로 낮춘 결과도 함께 낸다.
-    printf("\n[밝기 변화] 제자리 상관 보정 끔 / 켬 / 낮춘 기준 (1280x720, dB)\n%-10s %8s %8s %8s %8s %8s %8s %8s %8s %8s\n", "장면", "1칸 끔", "1칸 켬",
-           "1칸 낮춤", "2칸 끔", "2칸 켬", "2칸 낮춤", "4칸 끔", "4칸 켬", "4칸 낮춤");
-    for (const SceneInfo* scene : normal) {
-        double r[3][3] = {};
-        for (int i = 0; i < kSamples; i++) {
-            const float base = 3.0f + i * 4.0f;
-            const int gaps[3] = { 1, 2, 4 };
-            for (int g = 0; g < 3; g++) {
-                const int gap = gaps[g];
-                auto f0 = Render(scene->shade, base, W, H);
-                auto f1 = Render(scene->shade, base + gap, W, H);
-                auto ref = Render(scene->shade, base + gap * 0.5f, W, H);
-                fg.TestLoadFrame(0, f0.data(), W, H);
-                fg.TestLoadFrame(1, f1.data(), W, H);
-                fg.TestLoadFrame(2, ref.data(), W, H);
-                const FgParams params = gap >= 4 ? FrameGen::ForLongGap(defaults) : defaults;
-                const int modes[3] = { 0, FG_FEATURE_FADE, FG_FEATURE_FADE | FG_FEATURE_POP };
-                for (int mode = 0; mode < 3; mode++) {
-                    fg.SetFeatures(modes[mode]);
-                    r[g][mode] += fg.TestSynthPsnr(0, 1, 2, 0.5f, params, false, kInterval * gap).psnr;
-                    if (i == 1 && gap == 2 && strcmp(scene->key, "flash_text") == 0)
-                        SaveBmp(outDir + L"\\feat_flash_text" + (mode == 2 ? L"_pop.bmp" : mode ? L"_on.bmp" : L"_off.bmp"), fg.TestReadOutput(), W, H);
-                }
-            }
-        }
-        const double k = 1.0 / kSamples;
-        printf("%-10s %8.2f %8.2f %8.2f %8.2f %8.2f %8.2f %8.2f %8.2f %8.2f\n", scene->key, r[0][0] * k, r[0][1] * k, r[0][2] * k, r[1][0] * k, r[1][1] * k,
-               r[1][2] * k, r[2][0] * k, r[2][1] * k, r[2][2] * k);
-        fflush(stdout);
-        for (int g = 0; g < 3; g++) csv << "fade," << scene->key << "," << (1 << g) << "," << r[g][0] * k << "," << r[g][1] * k << ",," << r[g][2] * k << "\n";
-    }
 }
 
 int RunFrameGenSelfTest(ID3D11Device* device, ID3D11DeviceContext* context, const std::wstring& outDir)

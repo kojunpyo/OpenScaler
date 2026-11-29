@@ -22,7 +22,7 @@ int RunFrameGenRegionBench(ID3D11Device* device, ID3D11DeviceContext* context, c
 
 // 표시 간격 시험: 게임 fps와 주사율을 바꿔 가며, 화면마다 보여 준 게임 속 시간이 고르게 나아가는지 잰다.
 // 캡처 시각은 실제처럼 화면 갱신 시각에 맞춰진다 (60Hz에서 45fps면 간격이 16.7, 16.7, 33.3ms로 들쭉날쭉).
-// 1.6.0 처리(고정 픽셀, 장면 전환, 밝기 변화)만 껐을 때와 켰을 때 비교한다 (자체 테스트의 마지막 부분).
+// 1.6.0 처리(고정 픽셀, 장면 전환, 간격 맞추기)만 껐을 때와 켰을 때 비교한다 (자체 테스트의 마지막 부분).
 int RunFrameGenFeatureTest(ID3D11Device* device, ID3D11DeviceContext* context, const std::wstring& outDir);
 
 int RunFrameGenPaceTest(ID3D11Device* device, ID3D11DeviceContext* context, const std::wstring& outDir);
@@ -30,14 +30,14 @@ int RunFrameGenPaceTest(ID3D11Device* device, ID3D11DeviceContext* context, cons
 // RIFE 신경망 시간만 입력 크기별로 잰다. 화면과 캡처를 쓰지 않는다.
 int RunRifeBench(const std::wstring& outDir);
 
-// 연속 재생 시험 (--fg-seqtest 덤프 출력 [--seq-modes 0,15,63] [--seq-box 이름:x,y,w,h] [--seq-save 쌍,...] [--seq-profile 파일.json]
+// 연속 재생 시험 (--fg-seqtest 덤프 출력 [--seq-modes 0,11,27] [--seq-box 이름:x,y,w,h] [--seq-save 쌍,...] [--seq-profile 파일.json]
 // [--seq-step 2] [--seq-grid 30]): 녹화의 진짜 프레임을 step장씩 건너뛰어 차례로 넣고 건너뛴 장과 비교한다.
 struct SeqTestBox {
     std::string name;
     int x = 0, y = 0, w = 0, h = 0;  // 원본 픽셀
 };
 struct SeqTestOptions {
-    std::vector<int> modes = { 0, 15, 63 };  // 비교할 FgFeature 조합
+    std::vector<int> modes = { 0, 11, 27 };  // 비교할 FgFeature 조합
     std::vector<SeqTestBox> boxes;           // 따로 화질을 잴 곳
     std::vector<int> save;                   // 결과를 저장할 쌍 번호
     std::wstring profile;                    // 고정 UI 상자를 읽고 합쳐 저장할 프로필

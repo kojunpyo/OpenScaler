@@ -28,11 +28,11 @@ enum FgGenerator { FG_GENERATOR_BLOCK, FG_GENERATOR_RIFE, FG_GENERATOR_COUNT };
 enum FgFeature {
     FG_FEATURE_STILL = 1,   // 오래 멈춰 있는 픽셀(고정 UI, 조준점)은 생성 프레임에서도 원래 픽셀을 둔다
     FG_FEATURE_CUT = 2,     // 장면 전환이면 섞지 않고 가까운 게임 프레임을 보여 준다
-    FG_FEATURE_FADE = 4,    // 제자리에서 밝기만 바뀌는 곳은 움직임 대신 앞뒤 프레임을 섞는다
+    // 4는 밝기가 바뀌는 글자(제자리에서 밝기만 바뀌는 곳은 앞뒤를 섞음)였다. 눈으로 차이가 거의 없어 1.6.2에서 뺐다.
     FG_FEATURE_PACING = 8,  // 캡처 시각의 들쭉날쭉함을 고르게 펴서 쓴다 (정수배가 아닌 배수)
     FG_FEATURE_UIBOX = 16,  // 화면이 움직이는 동안 오래 그대로인 픽셀은 둘레와 상관없이 지키고, 고정 UI 상자를 게임별로 저장해 다음 확대에서 바로 쓴다
-    FG_FEATURE_POP = 32,    // 커지며 나타나는 판정 글자처럼 제자리 상관이 조금 낮은 곳도 앞뒤를 섞는다
-    FG_FEATURE_ALL = 63,
+    // 32는 판정 글자(4의 검사를 넓힘)였다. 4와 함께 뺐다.
+    FG_FEATURE_ALL = 27,
 };
 
 struct FgOptions {

@@ -30,7 +30,7 @@ cbuffer FgCB : register(b0)
     int   temporalCell;  // 이전 프레임 움직임 격자 한 칸의 크기 (원본 픽셀)
     float zeroBias;      // 움직임 없음을 조금 우대한다
     int   wideRadius;    // 0보다 크면 오차가 큰 칸만 이 범위까지 전체 탐색한다 (작고 빠른 물체용)
-    int   features;      // FgFeature 조합 (1: 고정 픽셀, 4: 밝기 변화)
+    int   features;      // FgFeature 조합 (1: 고정 픽셀, 16: 고정 UI 증거)
     int2  padding;
 };
 
@@ -347,7 +347,6 @@ RWTexture2D<float4> colorOut    : register(u0);
 Texture2D<uint>   composeStill  : register(t5);  // 아래 8비트: 픽셀이 이어서 같았던 쌍의 수, 8~23: 둘레가 움직인 비율 (0~65535), 24~31: 고정 UI 증거
 
 float LumaOf(float3 c) { return dot(c, float3(0.299, 0.587, 0.114)); }
-static const float kPopNccMin = 0.7;  // 판정 글자 처리(features 32)에서 앞뒤를 섞기 시작하는 제자리 상관
 
 // 고정 픽셀: 게임 프레임 쌍마다 이어서 같았고 지금 쌍에서도 같은 픽셀은 원래 색을 그대로 둘 비율.
 // 조준점이나 얇은 글자처럼 작은 고정 UI는 둘레의 배경이 움직여 PatchError가 커지고, 배경의 움직임 후보가 이겨 찢어졌다.
@@ -373,33 +372,6 @@ float StillKeep(int2 id, float3 a, float3 b)
 
 float3 SampleA(float2 p) { return composeA.SampleLevel(linSamp, p / float2(srcSize), 0).rgb; }
 float3 SampleB(float2 p) { return composeB.SampleLevel(linSamp, p / float2(srcSize), 0).rgb; }
-
-// 앞뒤 프레임 조각의 정규화 상관 (밝기와 대비가 달라도 무늬가 같으면 1에 가깝다). 무늬가 없으면 0.
-float Ncc(float2 p, float2 v)
-{
-    float sa = 0, sb = 0, saa = 0, sbb = 0, sab = 0;
-    [unroll] for (int y = -1; y <= 1; y++)
-    {
-        [unroll] for (int x = -1; x <= 1; x++)
-        {
-            float2 q = p + float2(x, y) * 2.0;
-            float la = LumaOf(SampleA(q - t * v));
-            float lb = LumaOf(SampleB(q + (1.0 - t) * v));
-            sa += la;
-            sb += lb;
-            saa += la * la;
-            sbb += lb * lb;
-            sab += la * lb;
-        }
-    }
-    sa /= 9.0;
-    sb /= 9.0;
-    float va = saa / 9.0 - sa * sa;
-    float vb = sbb / 9.0 - sb * sb;
-    const float minVar = (4.0 / 255.0) * (4.0 / 255.0);
-    if (va < minVar || vb < minVar) return 0;
-    return (sab / 9.0 - sa * sb) / sqrt(va * vb);
-}
 
 float PatchError(float2 p, float2 v)
 {
@@ -472,8 +444,6 @@ void CSCompose(uint3 id : SV_DispatchThreadID)
     const float tol2 = max(blendTol * blendTol, 1e-6);
     // 주변 네 칸의 벡터는 같은 경우가 많다 (멈춘 곳, 함께 움직이는 배경). 같은 벡터는 결과도 같으므로
     // 앞에서 계산한 색과 오차를 그대로 쓴다. 결과는 매번 계산할 때와 같고 텍스처 읽기만 준다.
-    float bestW = -1;
-    int bestI = 0;
     float2 vs[4];
     float3 cs[4];
     float es[4];   // Resolve를 거친 오차
@@ -511,13 +481,7 @@ void CSCompose(uint3 id : SV_DispatchThreadID)
         float wgt = dist * exp(-err * err / tol2);
         sum += c * wgt;
         weightSum += wgt;
-        if (wgt > bestW)
-        {
-            bestW = wgt;
-            bestI = i;
-        }
     }
-    float zeroPe = 0;
     {
         // 움직임 없음 후보
         bool same = false;
@@ -531,7 +495,6 @@ void CSCompose(uint3 id : SV_DispatchThreadID)
             }
         }
         [branch] if (!same) pe = PatchError(p, float2(0, 0));
-        zeroPe = pe;
         float err = pe * 0.7;
         float3 c = Resolve(p, float2(0, 0), err);
         float wgt = 0.25 * exp(-err * err / tol2);
@@ -546,28 +509,6 @@ void CSCompose(uint3 id : SV_DispatchThreadID)
         result = sum / weightSum;
     else
         result = lerp(SampleA(p), SampleB(p), t);
-
-    // 제자리에서 밝기나 대비만 바뀌는 곳 (BREAK 같은 판정 글자, 서서히 밝아지는 화면): 밝기 차이로는 "움직임 없음"이 맞지 않아
-    // 엉뚱한 곳의 벡터가 이겨 찢어졌다. 무늬의 상관으로 다시 보고, 제자리 상관이 가장 잘 맞는 벡터보다 높으면 앞뒤를 섞는다.
-    // 잘 맞는 후보가 있으면(평소의 움직임) 계산하지 않는다.
-    // features 32: 판정 글자(BREAK)가 제자리에서 밝기만 바뀌는 쌍은 밝기 차이가 작아(blendTol 아래) 이 검사에 들지 않았고,
-    // 글자 무늬 안에서 엉뚱하게 잘 맞는 벡터가 이겨 앞뒤를 섞은 것보다 4~5dB 나빴다. 그런 곳도 상관을 보되(넓힌 검사),
-    // 매끈한 무늬가 움직이면 제자리와 움직임의 상관이 둘 다 1에 가까워 잘못 섞였으므로(화면 이동 -1.4dB) 제자리 쪽이 0.02 넘게 높아야 섞는다.
-    const bool usual = zeroPe > blendTol && es[bestI] > blendTol * 0.5;
-    const bool agree = all(vs[0] == vs[1]) && all(vs[0] == vs[2]) && all(vs[0] == vs[3]);
-    const bool wide = !usual && !agree && (features & 32) && zeroPe > blendTol * 0.25 && zeroPe <= blendTol;
-    [branch] if ((features & 4) && t <= 1.0 && (usual || wide))
-    {
-        float n0 = Ncc(p, float2(0, 0));
-        const float n0Min = usual ? 0.9 : kPopNccMin;
-        const float margin = usual ? -0.02 : 0.02;
-        [branch] if (n0 > n0Min)
-        {
-            float nv = all(vs[bestI] == float2(0, 0)) ? n0 : Ncc(p, vs[bestI]);
-            float k = saturate((n0 - n0Min) / 0.05) * saturate((n0 - nv - margin) / 0.03);
-            result = lerp(result, lerp(a0, b0, t), k);
-        }
-    }
     colorOut[id.xy] = float4(lerp(result, stillColor, keep), 1);
 }
 
