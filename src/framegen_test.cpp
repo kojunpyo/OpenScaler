@@ -1747,7 +1747,8 @@ int RunFrameGenSeqTest(ID3D11Device* device, ID3D11DeviceContext* context, const
             printf("\n");
         }
     const auto found = fg.FoundStillBoxes();
-    printf("\n이번에 찾은 고정 UI 상자 %zu개\n", found.size());
+    printf("\n화면이 움직인 시간 %.1f초 / 넣은 시간 %.1f초 (상자를 합치는 기준 %.0f초)\n", fg.StillMovingSeconds(), pair * pairGap, kStillBoxMinMoving);
+    printf("이번에 찾은 고정 UI 상자 %zu개\n", found.size());
     for (const StillBox& b : found)
         printf("  x %.3f y %.3f 너비 %.3f 높이 %.3f (픽셀 %d,%d %dx%d)\n", b.x, b.y, b.w, b.h, (int)std::lround(b.x * w), (int)std::lround(b.y * h),
                (int)std::lround(b.w * w), (int)std::lround(b.h * h));

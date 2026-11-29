@@ -178,6 +178,7 @@ public:
     // 고정 UI 상자: 지금 고정 픽셀 기록을 기다려서 읽고 상자로 묶어 프로필에 합친다. elapsed: 지난 호출 뒤 흐른 시간(초)
     std::vector<StillBox> TestStillGrid(double elapsed);
     std::vector<StillBox> FoundStillBoxes() const { return m_stillFound; }  // 이번 확대에서 찾은 상자
+    double StillMovingSeconds() const { return m_stillMoving; }             // 이번 확대에서 화면이 움직인 시간 (상자를 합치는 기준)
     // 슬롯 a, b 사이 움직임에서 믿을 수 없는 칸의 비율 (장면 전환 판단에 쓰는 값)
     float TestCutScore(int a, int b, const FgParams& params);
 
