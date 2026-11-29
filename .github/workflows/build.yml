@@ -47,7 +47,7 @@ jobs:
       # NuGet에서 ONNX Runtime(MIT)과 DirectML(앱과 함께 배포 허용)을 받고,
       # Hugging Face의 RIFE v4.26 학습 모델(MIT)을 tools/rife_export.py로 ONNX로 바꾼다.
       # 받는 파일은 모두 버전이나 커밋으로 고정하고 SHA-256을 확인한다 (같은 입력이면 같은 rife 폴더, 바뀐 파일은 멈춤).
-      # 변환 검사용 onnxruntime은 배포하는 DLL과 같은 버전으로 둔다 (1.32.0은 PyTorch와 차이가 0.016으로 검사 기준 0.01을 넘었다).
+      # 변환 검사용 onnxruntime은 배포하는 DLL과 같은 버전으로 둔다.
       - name: Prepare RIFE
         if: steps.rife-cache.outputs.cache-hit != 'true'
         shell: pwsh

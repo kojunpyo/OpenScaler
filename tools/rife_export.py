@@ -144,7 +144,9 @@ def main():
     got = session.run(["flow", "mask"], {"img0": img0.numpy(), "img1": img1.numpy()})
     diff = max(float(abs(got[0] - flow.numpy()).max()), float(abs(got[1] - mask.numpy()).max()))
     print("ONNX Runtime과 PyTorch의 최대 차이:", diff)
-    if diff > 1e-2:
+    # 움직임은 픽셀 단위(평균 2px쯤)다. CPU마다 연산 순서가 달라 0.01px대 차이가 난다 (GitHub 러너 0.012, 이 PC 0.005).
+    # 변환이 잘못되면 픽셀 단위로 어긋나므로 0.05로 둔다.
+    if diff > 5e-2:
         raise SystemExit("변환한 모델의 결과가 PyTorch와 다릅니다")
 
 
