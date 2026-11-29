@@ -42,6 +42,11 @@ public:
     void Recycle(std::vector<float>&& planes);
     // 결과가 나올 때까지 기다린다 (자체 테스트용)
     bool RunBlocking(std::vector<float> first, std::vector<float> second, int w, int h, Result& out);
+    // 채점용 요청 (게임별 학습): 실시간 요청이 없을 때만 돈다. 결과의 seq에 tag를 담는다. 크기가 맞지 않으면 버린다.
+    void SubmitEval(long long tag, std::vector<float> first, std::vector<float> second, int w, int h);
+    bool TakeEvalResult(Result& out);
+    bool EvalBusy();  // 채점 요청이 남아 있거나, 처리 중이거나, 결과를 아직 가져가지 않았다
+    bool RunEvalBlocking(long long tag, std::vector<float> first, std::vector<float> second, int w, int h, Result& out);  // 테스트 경로
     double AverageMs();
     int ResultCount();  // 지금 입력 크기로 낸 결과 수
 
@@ -74,6 +79,11 @@ private:
     State m_state = STATE_LOADING;
     std::string m_error;
     Request m_request;
+    Request m_evalRequest;
+    Result m_evalResult;
+    bool m_hasEvalResult = false;
+    bool m_evalRunning = false;      // 채점 요청을 신경망이 처리하는 중
+    long long m_droppedEvalTag = -1;
     int m_wantW = 0, m_wantH = 0;
     int m_sessionW = 0, m_sessionH = 0;
     int m_resultCount = 0;

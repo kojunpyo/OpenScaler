@@ -242,6 +242,65 @@ void FgLearner::AddEvaluation(float currentDb, float candidateDb, float baseline
     NextCandidate(mapSamples);
 }
 
+void RifeLearner::AddEvaluation(float rifeDb, float blockDb, int inputHeight, int qualityHeight, bool onTime)
+{
+    const float d = rifeDb - blockDb;
+    if (m_trialHeight) {
+        // 높이 시험: 시험 높이로 낸 결과만 쓴다. 세션을 새 높이로 만드는 몇 초 동안이나 실시간 제한에 걸려 그 높이로 돌지 못하면
+        // 결과가 오지 않으므로, 너무 오래 맞지 않으면 시험을 그만둔다.
+        bool done = false, adopt = false;
+        if (inputHeight != m_trialHeight) {
+            done = ++m_trialMisses > 20;
+        } else if (!onTime) {
+            done = true;  // 이 높이는 실시간 예산을 넘는다
+        } else {
+            m_trialGains.push_back(d);
+            if ((int)m_trialGains.size() >= 6) {
+                float mean = 0;
+                for (float g : m_trialGains) mean += g;
+                mean /= (float)m_trialGains.size();
+                const int current = height ? height : qualityHeight;
+                // 더 큰 입력은 GPU를 더 쓰므로 0.15dB 넘게 좋아야 바꾸고, 더 작은 입력은 거의 같으면(0.05dB 안) 바꾼다.
+                adopt = m_trialHeight > current ? mean > m_trialRef + 0.15f : mean >= m_trialRef - 0.05f;
+                if (adopt) gain = mean;
+                done = true;
+            }
+        }
+        if (done) {
+            if (adopt) {
+                height = m_trialHeight;
+                adoptedCount++;
+            }
+            m_trialHeight = 0;
+            m_trialGains.clear();
+            m_trialMisses = 0;
+            m_sinceTrial = 0;
+        }
+        return;
+    }
+
+    const int current = height ? height : qualityHeight;
+    if (inputHeight != current) return;  // 정밀도를 바꾼 직후처럼 다른 높이로 낸 결과
+    evalCount++;
+    gain = evalCount <= 20 ? gain + (d - gain) / (float)evalCount : gain * 0.95f + d * 0.05f;
+    prefer = evalCount >= kRifeMinEvals && (prefer ? gain > kRifePreferOff : gain > kRifePreferOn);
+
+    // 다른 입력 높이를 하나씩 시험한다. 지금 높이가 실시간 예산을 넘으면 바로 더 작은 높이를 시험하고, 점수와 상관없이 맞춰 쓴다.
+    const bool slow = !onTime;
+    if (slow || (++m_sinceTrial >= 40 && evalCount >= 20)) {
+        for (int k = 0; k < kRifeHeightCount; k++) {
+            const int index = slow ? kRifeHeightCount - 1 - k : (m_nextTrial + k) % kRifeHeightCount;
+            const int candidate = kRifeHeights[index];
+            if (candidate == current || (slow && candidate > current)) continue;
+            m_trialHeight = candidate;
+            m_trialRef = slow ? -1e9f : gain;
+            m_nextTrial = (index + 1) % kRifeHeightCount;
+            break;
+        }
+        m_sinceTrial = 0;
+    }
+}
+
 void GameProfile::AddFlowSample(const float* flow, int gridW, int gridH, int rowPitchFloats, double interval)
 {
     if (interval <= 0) return;
@@ -492,6 +551,12 @@ bool GameProfile::SaveTo(const std::wstring& path) const
         WriteArray(os, (pre + "history").c_str(), l.history);
         WriteArray(os, (pre + "baseline").c_str(), l.baseline);
     }
+    // RIFE 채점 (보간만)
+    os << "  \"r_evalCount\": " << rife.evalCount << ",\n";
+    os << "  \"r_gain\": " << rife.gain << ",\n";
+    os << "  \"r_height\": " << rife.height << ",\n";
+    os << "  \"r_adoptedCount\": " << rife.adoptedCount << ",\n";
+    os << "  \"r_prefer\": " << (rife.prefer ? 1 : 0) << ",\n";
     os << "  \"regionX\": " << regionX << ",\n";
     os << "  \"regionY\": " << regionY << ",\n";
     os << "  \"regionW\": " << regionW << ",\n";
@@ -547,6 +612,16 @@ bool GameProfile::Load(const std::wstring& path)
         l.baseline = ReadArray(text, key("baseline").c_str());
         l.baseline.resize(l.history.size());
     }
+    rife = RifeLearner();
+    rife.evalCount = std::max(0, (int)ReadNumber(text, "r_evalCount", 0));
+    rife.gain = std::clamp((float)ReadNumber(text, "r_gain", 0), -30.0f, 30.0f);
+    {
+        const int h = (int)ReadNumber(text, "r_height", 0);
+        for (int option : kRifeHeights)
+            if (h == option) rife.height = option;  // 후보에 없는 값은 0(정밀도 설정을 따름)
+    }
+    rife.adoptedCount = std::max(0, (int)ReadNumber(text, "r_adoptedCount", 0));
+    rife.prefer = rife.evalCount >= kRifeMinEvals && ReadNumber(text, "r_prefer", 0) != 0;
     genre = std::clamp((int)ReadNumber(text, "genre", genre), 0, GENRE_COUNT - 1);
     mapSamples = std::max(0, (int)ReadNumber(text, "mapSamples", 0));
     sourceW = std::max(0, (int)ReadNumber(text, "sourceW", 0));

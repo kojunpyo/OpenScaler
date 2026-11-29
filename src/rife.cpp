@@ -169,6 +169,47 @@ bool RifeEngine::RunBlocking(std::vector<float> first, std::vector<float> second
     return true;
 }
 
+void RifeEngine::SubmitEval(long long tag, std::vector<float> first, std::vector<float> second, int w, int h)
+{
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        m_evalRequest.seq = tag;
+        m_evalRequest.first = std::move(first);
+        m_evalRequest.second = std::move(second);
+        m_evalRequest.w = w;
+        m_evalRequest.h = h;
+        m_evalRequest.valid = true;
+        m_hasEvalResult = false;
+    }
+    m_wake.notify_all();
+}
+
+bool RifeEngine::TakeEvalResult(Result& out)
+{
+    std::lock_guard<std::mutex> lock(m_mutex);
+    if (!m_hasEvalResult) return false;
+    out = std::move(m_evalResult);
+    m_hasEvalResult = false;
+    return true;
+}
+
+bool RifeEngine::EvalBusy()
+{
+    std::lock_guard<std::mutex> lock(m_mutex);
+    return m_evalRequest.valid || m_evalRunning || m_hasEvalResult;
+}
+
+bool RifeEngine::RunEvalBlocking(long long tag, std::vector<float> first, std::vector<float> second, int w, int h, Result& out)
+{
+    SubmitEval(tag, std::move(first), std::move(second), w, h);
+    std::unique_lock<std::mutex> lock(m_mutex);
+    m_done.wait(lock, [&] { return m_state == STATE_FAILED || m_droppedEvalTag == tag || (m_hasEvalResult && m_evalResult.seq == tag); });
+    if (m_state == STATE_FAILED || m_droppedEvalTag == tag) return false;
+    out = std::move(m_evalResult);
+    m_hasEvalResult = false;
+    return true;
+}
+
 bool RifeEngine::Load()
 {
     std::string error;
@@ -311,12 +352,13 @@ void RifeEngine::Worker()
 
     while (true) {
         Request request;
+        bool isEval = false;
         int buildW = 0, buildH = 0;
         void* retired = nullptr;
         {
             std::unique_lock<std::mutex> lock(m_mutex);
             auto needBuild = [&] { return m_wantW && !m_building && (m_wantW != m_sessionW || m_wantH != m_sessionH); };
-            m_wake.wait(lock, [&] { return m_quit || m_request.valid || m_newSession || m_state == STATE_FAILED || needBuild(); });
+            m_wake.wait(lock, [&] { return m_quit || m_request.valid || m_evalRequest.valid || m_newSession || m_state == STATE_FAILED || needBuild(); });
             if (m_quit || m_state == STATE_FAILED) break;
             if (m_newSession) {
                 // 새 세션으로 바꿔 낀다. 시간과 결과 수는 크기마다 새로 센다.
@@ -344,6 +386,18 @@ void RifeEngine::Worker()
                 }
                 m_request = Request();
             }
+            // 채점 요청은 실시간 요청이 없을 때만 돌린다 (실시간 결과가 늦어지지 않게).
+            if (!request.valid && m_evalRequest.valid) {
+                if (m_evalRequest.w == m_sessionW && m_evalRequest.h == m_sessionH && m_session) {
+                    request = std::move(m_evalRequest);
+                    isEval = true;
+                    m_evalRunning = true;
+                } else {
+                    m_droppedEvalTag = m_evalRequest.seq;
+                    m_done.notify_all();
+                }
+                m_evalRequest = Request();
+            }
         }
         if (retired) {
             if (m_builder.joinable()) m_builder.join();
@@ -369,17 +423,24 @@ void RifeEngine::Worker()
         }
         if (!request.valid) continue;
         Result result;
-        {
+        if (!isEval) {
             std::lock_guard<std::mutex> lock(m_mutex);
             result.planes = std::move(m_spare);
         }
         if (!Infer(m_session, request, result)) break;
         {
+            // 채점 결과도 같은 크기의 세션이므로 시간에 넣는다 (자동 방식이 블록 매칭을 쓰는 동안 RIFE 시간을 아는 유일한 값).
             std::lock_guard<std::mutex> lock(m_mutex);
             m_averageMs = m_averageMs <= 0 ? result.ms : m_averageMs * 0.9 + result.ms * 0.1;
             m_resultCount++;
-            m_result = std::move(result);
-            m_hasResult = true;
+            if (isEval) {
+                m_evalResult = std::move(result);
+                m_hasEvalResult = true;
+                m_evalRunning = false;
+            } else {
+                m_result = std::move(result);
+                m_hasResult = true;
+            }
         }
         m_done.notify_all();
     }

@@ -28,7 +28,7 @@ struct Settings {
     int fgMultiplier = 0;            // 0: 주사율까지 자동으로 채우기, 2~4: 진짜 프레임 사이를 그 수만큼 나눈다
     int fgQuality = 1;               // 0: 빠름, 1: 기본, 2: 고품질
     int fgMethod = 0;                // 0: 보간, 1: 외삽(실험)
-    int fgGenerator = 0;             // 0: 블록 매칭 (기본값, 게임별 학습이 맞춘다), 1: RIFE
+    int fgGenerator = 0;             // 0: 블록 매칭 (기본값, 게임별 학습이 맞춘다), 1: RIFE, 2: 자동 (게임별 학습의 RIFE 채점으로 고름)
     int fgPreset = FG_PRESET_AUTO;   // 화면 지도: 자동이면 채점에서 더 좋을 때만 쓴다
     bool fgLearn = true;             // 게임별 학습
     bool fgVisualize = false;        // 움직임을 색으로 표시 (발표용, 저장하지 않는다)
@@ -44,16 +44,16 @@ inline int SlowMoFps(const Settings& s, double refreshHz)
 }
 
 // 설정 창의 "방식": 생성기와 보간/외삽을 하나로 묶어 고르게 한다. 외삽은 블록 매칭으로만 만든다.
-enum FgMode { FG_MODE_BLOCK, FG_MODE_RIFE, FG_MODE_EXTRAPOLATE, FG_MODE_COUNT };
+enum FgMode { FG_MODE_BLOCK, FG_MODE_RIFE, FG_MODE_EXTRAPOLATE, FG_MODE_AUTO, FG_MODE_COUNT };
 inline int FgModeOf(const Settings& s)
 {
     if (s.fgMethod == 1) return FG_MODE_EXTRAPOLATE;
-    return s.fgGenerator == 1 ? FG_MODE_RIFE : FG_MODE_BLOCK;
+    return s.fgGenerator == 1 ? FG_MODE_RIFE : s.fgGenerator == 2 ? FG_MODE_AUTO : FG_MODE_BLOCK;
 }
 inline void SetFgMode(Settings& s, int mode)
 {
     s.fgMethod = mode == FG_MODE_EXTRAPOLATE ? 1 : 0;
-    s.fgGenerator = mode == FG_MODE_RIFE ? 1 : 0;
+    s.fgGenerator = mode == FG_MODE_RIFE ? 1 : mode == FG_MODE_AUTO ? 2 : 0;
 }
 
 struct ScalingStatus {
@@ -72,6 +72,7 @@ struct ScalingStatus {
     double fgSynthMs = 0;        // 합성 (화면을 그릴 때마다)
     int fgRifeState = -1;        // -1: 쓰지 않음, 0: 준비 중, 1: 사용 중, 2: 실패
     double fgRifeMs = 0;         // 신경망 한 번에 걸린 시간
+    int fgRifeAuto = -1;         // 자동 방식: -1 자동이 아님, 0 블록 매칭을 씀, 1 RIFE를 씀
 
     // 슬로모션 테스트
     int slowMoState = SLOWMO_OFF;

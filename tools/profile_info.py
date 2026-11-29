@@ -16,6 +16,7 @@ MAP_VALUES = 32 * 18 * 5
 BOX_VALUES = 6  # 고정 UI 상자: x, y, 너비, 높이, 확신도, 화면 비율
 BOX_MAX = 16
 BOX_MAX_CONFIDENCE = 8
+RIFE_HEIGHTS = [0, 256, 384, 576]  # RIFE 입력 높이 (0이면 정밀도 설정을 따름)
 CHOICES = {
     "cellPx": [4, 8, 16],
     "coarseRadius": [8, 12, 16],
@@ -55,6 +56,10 @@ def check(path, data):
     for key in ("regionX", "regionY", "regionW", "regionH"):
         if not 0 <= data.get(key, 0) <= 1:
             problems.append(f"{key}가 0~1 밖")
+    if data.get("r_height", 0) not in RIFE_HEIGHTS:
+        problems.append(f"r_height 값이 후보({RIFE_HEIGHTS})에 없음")
+    if data.get("r_evalCount", 0) < 0 or not -30 <= data.get("r_gain", 0) <= 30:
+        problems.append("r_evalCount나 r_gain이 범위 밖")
     boxes = data.get("stillBoxes", [])
     if len(boxes) % BOX_VALUES or len(boxes) > BOX_VALUES * BOX_MAX:
         problems.append(f"stillBoxes 값 개수가 {BOX_VALUES}의 배수(상자 {BOX_MAX}개 이하)가 아님")
@@ -83,6 +88,13 @@ def summary(data):
         rows.append((label, text))
         rows.append((f"  {label} 학습값", f"칸 {data.get(pre + 'cellPx', '-')}, 범위 {data.get(pre + 'coarseRadius', '-')}, "
                      f"벌점 {data.get(pre + 'smoothness', '-')}, 허용 {data.get(pre + 'blendTol', '-')}, 지도 {'씀' if data.get(pre + 'useMap') else '안 씀'}"))
+    r_evals = data.get("r_evalCount", 0)
+    if r_evals:
+        height = data.get("r_height", 0)
+        rows.append(("RIFE 채점", f"{r_evals}회, 블록 매칭보다 {data.get('r_gain', 0):+.2f} dB, 입력 {height if height else '정밀도 설정'}, "
+                     f"자동 방식 {'RIFE' if data.get('r_prefer') else '블록 매칭'}"))
+    else:
+        rows.append(("RIFE 채점", "없음"))
     rows.append(("화면 지도 표본", str(data.get("mapSamples", 0))))
     if data.get("regionW", 0) > 0:
         rows.append(("프레임 생성 영역", f"x {data['regionX']:.2f}, y {data['regionY']:.2f}, 너비 {data['regionW']:.2f}, 높이 {data['regionH']:.2f}"))

@@ -63,6 +63,36 @@ private:
     int m_historyCount = 0;
 };
 
+// RIFE 채점: 블록 매칭 채점과 같은 가린 게임 프레임을 RIFE로도 만들어, 같은 프레임에서 RIFE가 블록 매칭(지금 학습값)보다
+// 몇 dB 좋은지 쌓는다. 이 값으로 자동 방식이 게임마다 RIFE와 블록 매칭 중 하나를 고르고, 신경망 입력 높이도 고른다.
+constexpr int kRifeHeights[] = { 256, 384, 576 };
+constexpr int kRifeHeightCount = 3;
+constexpr int kRifeMinEvals = 30;          // 자동 방식이 RIFE를 고르려면 이만큼 채점이 쌓여야 한다
+constexpr float kRifePreferOn = 0.3f;      // RIFE가 평균 이만큼(dB) 좋으면 RIFE로 바꾼다
+constexpr float kRifePreferOff = 0.1f;     // RIFE를 쓰는 동안 이 아래로 내려가면 블록 매칭으로 돌아간다 (자주 오가지 않게)
+
+struct RifeLearner {
+    int evalCount = 0;            // 짝지어 채점한 횟수
+    float gain = 0;               // RIFE - 블록 매칭 (dB)의 최근 평균. 채점이 적을 때는 산술 평균, 쌓이면 지수 평균
+    int height = 0;               // 학습한 신경망 입력 높이 (0이면 정밀도 설정을 따른다)
+    int adoptedCount = 0;         // 입력 높이를 바꾼 횟수
+    bool prefer = false;          // 자동 방식에서 RIFE를 쓴다
+
+    // 지금 써야 할 입력 높이 (높이를 시험하는 중이면 시험할 높이). qualityHeight: 정밀도 설정이 정한 높이
+    int Wanted(int qualityHeight) const { return m_trialHeight ? m_trialHeight : height ? height : qualityHeight; }
+    bool Trying() const { return m_trialHeight != 0; }
+    // 채점 한 쌍을 넣는다. inputHeight: 이 RIFE 결과의 입력 높이, onTime: 이 높이의 신경망이 실시간 예산 안에 드는지
+    void AddEvaluation(float rifeDb, float blockDb, int inputHeight, int qualityHeight, bool onTime);
+
+private:
+    int m_trialHeight = 0;           // 시험 중인 입력 높이
+    std::vector<float> m_trialGains; // 시험 높이에서의 RIFE - 블록 매칭 (dB)
+    int m_trialMisses = 0;           // 시험 중 높이가 맞지 않아 쓰지 못한 채점 수 (세션이 바뀌기 전, 실시간 제한)
+    float m_trialRef = 0;            // 시험을 시작할 때의 gain
+    int m_sinceTrial = 0;            // 마지막 시험 뒤 채점 수
+    int m_nextTrial = 0;             // 다음에 시험할 높이 (kRifeHeights 위치)
+};
+
 // 고정 UI 상자: 확대하는 동안 둘레의 화면이 움직여도 같은 자리에 그대로 있던 곳 (게임 화면 크기에 대한 비율 0~1).
 // 픽셀이나 화면은 남기지 않고 위치, 크기, 확신도만 남긴다. 다른 사람의 데이터를 받거나 해상도, UI 배율이 바뀌어도
 // 다음 확대에서 다시 확인해 맞는 상자는 확신도가 오르고, 확인되지 않는 상자는 줄다가 지워진다.
@@ -89,6 +119,7 @@ struct GameProfile {
     FgLearner extrap;
     FgLearner& Learner(bool extrapolate) { return extrapolate ? extrap : interp; }
     const FgLearner& Learner(bool extrapolate) const { return extrapolate ? extrap : interp; }
+    RifeLearner rife;              // RIFE 채점 (보간만, 저장할 때 r_를 붙인다)
 
     std::vector<MapCell> map;      // kMapW * kMapH
     int mapSamples = 0;

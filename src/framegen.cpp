@@ -35,6 +35,7 @@ const float kZeroBias = 0.002f;
 const int kWideSearchLevel = 3;      // 1/8 영상에서 넓게 찾는다
 const int kWideSearchRadius = 16;    // 원본 기준 약 128픽셀
 const double kRifeBudget = 0.7;      // 신경망이 프레임 간격의 이 비율을 넘으면 입력 해상도를 낮춘다
+const double kRifeEvalPeriod = 3.0;  // RIFE 채점 주기 (초). 신경망을 한 번 더 돌리므로 블록 매칭 채점(1초)보다 드물게
 const double kSlowMoWarmup = 0.25;   // 슬로모션 녹화 직후 드라이버가 자리를 잡는 동안의 프레임은 쓰지 않는다 (초)
 const double kLongGap = 2.5;         // 보통 간격의 이 배수를 넘는 쌍은 긴 간격으로 보고 추정 설정을 바꾼다
 const float kDuplicateMse = 2e-7f;   // 1/4 영상의 한 묶음이 이보다 달라야 새 프레임으로 본다 (8비트 반올림 오차 수준)
@@ -201,6 +202,9 @@ void FrameGen::Reset()
     m_evalJob.active = false;
     m_acceptedThisRender = false;
     for (auto& result : m_rifeResults) result.seq = -1;
+    m_rifeEval = RifeEval();
+    m_rifeEvalFlow.seq = -1;
+    m_lastRifeEval = -1e9;
     for (auto& set : m_flowSets) set.hasHistory = false;
     m_cutChecks.clear();
     m_cutSeq = m_cutCounted = -1;
@@ -276,6 +280,7 @@ void FrameGen::EnsureFrames(UINT fullW, UINT fullH, UINT rx, UINT ry, UINT rw, U
     // 합성 결과. UAV는 BGRA를 지원하지 않지만 셰이더에서는 채널 순서가 같게 보인다.
     m_output = MakeTarget(w, h, DXGI_FORMAT_R8G8B8A8_UNORM, true);
     m_evalOutput = MakeTarget(w, h, DXGI_FORMAT_R8G8B8A8_UNORM, true);
+    m_rifeEvalOutput = MakeTarget(w, h, DXGI_FORMAT_R8G8B8A8_UNORM, true);
     m_regionOutput = region ? MakeTarget(fullW, fullH, DXGI_FORMAT_R8G8B8A8_UNORM, true) : Target{};
     m_mse = MakeTarget((w + 7) / 8, (h + 7) / 8, DXGI_FORMAT_R32_FLOAT, true);
     m_duplicateMse = MakeTarget((m_lvlW[kDuplicateLevel] + 7) / 8, (m_lvlH[kDuplicateLevel] + 7) / 8, DXGI_FORMAT_R32_FLOAT, true);
@@ -689,7 +694,7 @@ void FrameGen::RecycleStaging(com_ptr<ID3D11Texture2D> tex)
     if (m_stagingPool.size() < 12) m_stagingPool.push_back(std::move(tex));
 }
 
-void FrameGen::QueueMse(ID3D11ShaderResourceView* x, ID3D11ShaderResourceView* y, int group, int index)
+void FrameGen::QueueMse(ID3D11ShaderResourceView* x, ID3D11ShaderResourceView* y, int group, int index, int kind)
 {
     D3D11_TEXTURE2D_DESC td;
     m_mse.tex->GetDesc(&td);
@@ -701,7 +706,7 @@ void FrameGen::QueueMse(ID3D11ShaderResourceView* x, ID3D11ShaderResourceView* y
     Pending p;
     p.staging = GetStaging(td.Width, td.Height, td.Format);
     m_ctx->CopyResource(p.staging.get(), m_mse.tex.get());
-    p.kind = 0;
+    p.kind = kind;
     p.evalGroup = group;
     p.evalIndex = index;
     p.w = td.Width;
@@ -871,8 +876,24 @@ void FrameGen::PollReadbacks()
             float mse = (float)(sum / ((size_t)p.w * p.h));
             if (p.evalGroup == m_evalCurrentGroup) {
                 m_evalScores[p.evalIndex] = PsnrFromMse(mse);
-                if (++m_evalFilled == 3 && m_profile)
+                if (++m_evalFilled == 3 && m_profile) {
                     m_profile->Learner(m_evalExtrapolate).AddEvaluation(m_evalScores[0], m_evalScores[1], m_evalScores[2], m_profile->mapSamples);
+                    // 같은 프레임의 RIFE 채점과 짝짓는다 (지금 학습값의 블록 매칭 점수).
+                    if (m_rifeEval.active && m_rifeEval.group == p.evalGroup) {
+                        m_rifeEval.blockDb = m_evalScores[0];
+                        FinishRifeEval();
+                    }
+                }
+            }
+        } else if (p.kind == 3) {
+            double sum = 0;
+            for (UINT y = 0; y < p.h; y++) {
+                auto row = reinterpret_cast<const float*>(static_cast<const char*>(mapped.pData) + (size_t)y * mapped.RowPitch);
+                for (UINT x = 0; x < p.w; x++) sum += row[x];
+            }
+            if (m_rifeEval.active && m_rifeEval.group == p.evalGroup) {
+                m_rifeEval.rifeDb = PsnrFromMse((float)(sum / ((size_t)p.w * p.h)));
+                FinishRifeEval();
             }
         } else if (p.kind == 2) {
             ProcessStillGrid(static_cast<const float*>(mapped.pData), p.w, p.h, (UINT)(mapped.RowPitch / sizeof(float)), p.interval);
@@ -1174,6 +1195,9 @@ void FrameGen::AcceptIncoming(double time, const FgOptions& options)
     m_stats.realFrames++;
     f.seq = m_stats.realFrames;
     m_count = std::min(m_count + 1, kFrames - 1);
+    m_learn = options.learn;
+    m_useRife = WantRife(options);
+    m_stats.rifeAuto = options.generator == FG_GENERATOR_AUTO && options.method == FG_METHOD_INTERPOLATE ? (m_useRife ? 1 : 0) : -1;
     m_acceptedThisRender = true;
     // 진행 중인 채점의 프레임은 한 칸씩 밀린다. 가장 오래된 f0이 남은 마지막 칸에 오면 더 기다리지 않고 지금 끝낸다
     // (게임 fps가 주사율에 가까워 새 프레임이 없는 화면이 드물 때). 다음 프레임을 받으면 f0이 빈 슬롯으로 밀려 덮어써진다.
@@ -1246,6 +1270,8 @@ void FrameGen::AcceptIncoming(double time, const FgOptions& options)
         if (options.learn && m_profile && m_tripleValid && !m_evalJob.active && time - m_lastEvalTime >= kEvalPeriod) {
             m_lastEvalTime = time;
             RunEvaluation(options);
+            // RIFE도 같은 프레임으로 채점한다 (블록 매칭보다 드물게).
+            if (RifeScoring(options) && time - m_lastRifeEval >= kRifeEvalPeriod && StartRifeEval(options, time)) m_lastRifeEval = time;
         }
 
         // 긴 간격의 격자에 남은 이전 움직임은 오래전 것이므로 힌트로 쓰지 않는다.
@@ -1283,9 +1309,10 @@ void FrameGen::AcceptIncoming(double time, const FgOptions& options)
     m_stats.estimateMs = m_timerEstimate.ms;
 
     // RIFE: 다음 표시가 시작되기 전에 결과가 오도록 프레임이 오는 대로 넘긴다.
-    if (options.generator == FG_GENERATOR_RIFE && options.method == FG_METHOD_INTERPOLATE) {
-        EnsureRife(options.quality, true);
-        if (m_rife && m_rife->GetState() == RifeEngine::STATE_READY) {
+    // 자동 방식에서 블록 매칭을 쓰는 동안에도 채점을 위해 신경망을 준비해 둔다 (실시간 요청은 RIFE를 쓸 때만).
+    if (options.method == FG_METHOD_INTERPOLATE && (m_useRife || RifeScoring(options))) {
+        EnsureRife(options.quality, m_useRife);
+        if (m_useRife && m_rife && m_rife->GetState() == RifeEngine::STATE_READY) {
             if (m_realtime) {
                 RifeQueue(f, m_stats.realFrames);
             } else {
@@ -1318,8 +1345,10 @@ bool FrameGen::EnsureRife(int quality, bool adapt)
     }
 
     // 입력 크기: 품질에 따른 높이에 맞추고 64의 배수로 맞춘다. 원본보다 크게 하지는 않는다.
-    static const int kHeights[FG_QUALITY_COUNT] = { 256, 384, 576 };
-    int target = std::min(kHeights[std::clamp(quality, 0, FG_QUALITY_COUNT - 1)], m_rifeHeightLimit);
+    // 게임별 학습이 이 게임에 맞는 높이를 골랐으면(또는 시험 중이면) 그 높이를 쓴다.
+    const int qualityHeight = RifeQualityHeight(quality);
+    const int wanted = m_learn && m_profile ? m_profile->rife.Wanted(qualityHeight) : qualityHeight;
+    int target = std::min(wanted, m_rifeHeightLimit);
     int h = std::max(64, std::min(target, (int)m_h + 63) / 64 * 64);
     int w = std::max(64, (int)std::lround((double)m_w / m_h * h / 64.0) * 64);
     m_rife->SetInputSize(w, h);
@@ -1416,10 +1445,156 @@ std::vector<float> FrameGen::RifeConvert(const D3D11_MAPPED_SUBRESOURCE& mapped)
     return out;
 }
 
-void FrameGen::RifeUpload(const RifeEngine::Result& result)
+int FrameGen::RifeQualityHeight(int quality)
 {
-    std::swap(m_rifeResults[0], m_rifeResults[1]);
-    RifeFlow& slot = m_rifeResults[0];
+    static const int kHeights[FG_QUALITY_COUNT] = { 256, 384, 576 };
+    return kHeights[std::clamp(quality, 0, FG_QUALITY_COUNT - 1)];
+}
+
+bool FrameGen::WantRife(const FgOptions& options) const
+{
+    if (options.method != FG_METHOD_INTERPOLATE) return false;
+    if (options.generator == FG_GENERATOR_RIFE) return true;
+    if (options.generator != FG_GENERATOR_AUTO || !m_profile || !m_profile->rife.prefer || !m_rife) return false;
+    if (m_rife->GetState() != RifeEngine::STATE_READY) return false;
+    // 이 게임에서 RIFE가 더 좋아도 신경망이 실시간 예산을 넘으면 블록 매칭을 쓴다 (그동안 학습이 더 작은 입력을 시험한다).
+    return m_rife->ResultCount() < 4 || m_interval <= 0 || m_rife->AverageMs() <= m_interval * 1000.0 * kRifeBudget;
+}
+
+bool FrameGen::RifeScoring(const FgOptions& options) const
+{
+    return options.learn && m_profile && options.method == FG_METHOD_INTERPOLATE && options.generator != FG_GENERATOR_BLOCK;
+}
+
+const FrameGen::Frame* FrameGen::FindFrame(long long seq) const
+{
+    for (int i = 0; i < m_count; i++)
+        if (m_frames[i].seq == seq) return &m_frames[i];
+    return nullptr;
+}
+
+com_ptr<ID3D11Texture2D> FrameGen::QueueRifeInput(const Frame& f)
+{
+    Cb cb = BaseCb(nullptr);
+    cb.lvlSize[0] = (int)m_rifeW;
+    cb.lvlSize[1] = (int)m_rifeH;
+    Run(m_csResize.get(), { f.colorSrv.get() }, m_rifeInput.uav.get(), cb, (m_rifeW + 7) / 8, (m_rifeH + 7) / 8);
+    auto staging = GetStaging(m_rifeW, m_rifeH, DXGI_FORMAT_R8G8B8A8_UNORM);
+    m_ctx->CopyResource(staging.get(), m_rifeInput.tex.get());
+    return staging;
+}
+
+// f0, f2를 RIFE로 섞어 가린 f1과 비교한다. 블록 매칭 채점(RunEvaluation)을 시작한 바로 뒤에 같은 세 장으로 부른다.
+bool FrameGen::StartRifeEval(const FgOptions& options, double time)
+{
+    if (m_rifeEval.active && time - m_rifeEval.started < 3.0) return false;
+    m_rifeEval = RifeEval();
+    if (m_rife) {
+        RifeEngine::Result stale;
+        m_rife->TakeEvalResult(stale);  // 그만둔 채점의 결과가 남아 있으면 버린다
+    }
+    if (!m_rife || m_rife->GetState() != RifeEngine::STATE_READY || m_rife->EvalBusy() || m_evalCurrentGroup < 0 || m_count < 3) return false;
+    int activeW = 0, activeH = 0;
+    if (!m_rife->ActiveSize(activeW, activeH) || m_rifeW == 0 || (UINT)activeW != m_rifeW || (UINT)activeH != m_rifeH) return false;
+    const Frame& f0 = m_frames[2];
+    const Frame& f1 = m_frames[1];
+    const Frame& f2 = m_frames[0];
+    RifeEval& e = m_rifeEval;
+    e.active = true;
+    e.group = m_evalCurrentGroup;
+    e.tag = ++m_rifeEvalTag;
+    e.seqA = f0.seq;
+    e.seqRef = f1.seq;
+    e.seqB = f2.seq;
+    e.w = m_rifeW;
+    e.h = m_rifeH;
+    e.qualityHeight = RifeQualityHeight(options.quality);
+    e.started = time;
+    if (!m_realtime) {
+        // 테스트는 기다려서 바로 끝낸다. 블록 매칭 점수는 Render에서 읽은 뒤 짝지어진다.
+        RifeEngine::Result r;
+        if (!m_rife->RunEvalBlocking(e.tag, RifePrepare(f0), RifePrepare(f2), (int)e.w, (int)e.h, r)) {
+            e.active = false;
+            return false;
+        }
+        UploadFlow(m_rifeEvalFlow, r);
+        RifeCompose(f0, f2, m_rifeEvalFlow, 0.5f, m_rifeEvalOutput.uav.get());
+        e.rifeDb = BlockingMsePsnr(m_rifeEvalOutput.srv.get(), f1.colorSrv.get());
+        e.composed = true;
+        FinishRifeEval();
+        return true;
+    }
+    e.stagingA = QueueRifeInput(f0);
+    e.stagingB = QueueRifeInput(f2);
+    return true;
+}
+
+void FrameGen::PollRifeEval()
+{
+    RifeEval& e = m_rifeEval;
+    if (!e.active || !m_rife) return;
+    if (!e.submitted) {
+        // 입력 두 장을 읽어 오면 신경망에 넘긴다. 그동안 입력 크기가 바뀌었으면 버린다.
+        D3D11_MAPPED_SUBRESOURCE ma, mb;
+        HRESULT ha = m_ctx->Map(e.stagingA.get(), 0, D3D11_MAP_READ, D3D11_MAP_FLAG_DO_NOT_WAIT, &ma);
+        if (ha == DXGI_ERROR_WAS_STILL_DRAWING) return;
+        check_hresult(ha);
+        HRESULT hb = m_ctx->Map(e.stagingB.get(), 0, D3D11_MAP_READ, D3D11_MAP_FLAG_DO_NOT_WAIT, &mb);
+        if (hb == DXGI_ERROR_WAS_STILL_DRAWING) {
+            m_ctx->Unmap(e.stagingA.get(), 0);
+            return;
+        }
+        check_hresult(hb);
+        const bool sameSize = e.w == m_rifeW && e.h == m_rifeH;
+        std::vector<float> a, b;
+        if (sameSize) {
+            a = RifeConvert(ma);
+            b = RifeConvert(mb);
+        }
+        m_ctx->Unmap(e.stagingA.get(), 0);
+        m_ctx->Unmap(e.stagingB.get(), 0);
+        RecycleStaging(std::move(e.stagingA));
+        RecycleStaging(std::move(e.stagingB));
+        if (!sameSize) {
+            e.active = false;
+            return;
+        }
+        m_rife->SubmitEval(e.tag, std::move(a), std::move(b), (int)e.w, (int)e.h);
+        e.submitted = true;
+        return;
+    }
+    if (e.composed) return;
+    RifeEngine::Result r;
+    if (!m_rife->TakeEvalResult(r)) {
+        if (!m_rife->EvalBusy()) e.active = false;  // 크기가 맞지 않아 신경망이 버렸다
+        return;
+    }
+    const Frame* f0 = FindFrame(e.seqA);
+    const Frame* f1 = FindFrame(e.seqRef);
+    const Frame* f2 = FindFrame(e.seqB);
+    if (r.seq != e.tag || !f0 || !f1 || !f2) {
+        e.active = false;  // 결과가 늦어 프레임이 이미 밀려났다
+        return;
+    }
+    UploadFlow(m_rifeEvalFlow, r);
+    RifeCompose(*f0, *f2, m_rifeEvalFlow, 0.5f, m_rifeEvalOutput.uav.get());
+    QueueMse(m_rifeEvalOutput.srv.get(), f1->colorSrv.get(), e.group, 0, 3);
+    e.composed = true;
+}
+
+void FrameGen::FinishRifeEval()
+{
+    RifeEval& e = m_rifeEval;
+    if (!e.active || e.rifeDb < 0 || e.blockDb < 0 || !m_profile) return;
+    // 세션을 만든 직후의 몇 번은 느리게 나오므로 결과가 쌓이기 전에는 시간으로 판단하지 않는다.
+    const bool onTime = !m_rife || m_interval <= 0 || m_rife->ResultCount() < 8 || m_rife->AverageMs() <= m_interval * 1000.0 * kRifeBudget;
+    m_profile->rife.AddEvaluation(e.rifeDb, e.blockDb, (int)e.h, e.qualityHeight, onTime);
+    m_stats.rifeEvals++;
+    e.active = false;
+}
+
+void FrameGen::UploadFlow(RifeFlow& slot, const RifeEngine::Result& result)
+{
     if ((UINT)result.w != slot.w || (UINT)result.h != slot.h) {
         slot.w = result.w;
         slot.h = result.h;
@@ -1427,6 +1602,12 @@ void FrameGen::RifeUpload(const RifeEngine::Result& result)
     }
     slot.seq = result.seq;
     m_ctx->UpdateSubresource(slot.planes.tex.get(), 0, nullptr, result.planes.data(), result.w * sizeof(float), 0);
+}
+
+void FrameGen::RifeUpload(const RifeEngine::Result& result)
+{
+    std::swap(m_rifeResults[0], m_rifeResults[1]);
+    UploadFlow(m_rifeResults[0], result);
 }
 
 void FrameGen::RifeCompose(const Frame& a, const Frame& b, const RifeFlow& rife, float t, ID3D11UnorderedAccessView* out)
@@ -1479,6 +1660,7 @@ ID3D11ShaderResourceView* FrameGen::RenderRegion(double now, const FgOptions& op
     if (m_realtime) {
         ResolveIncoming(false);
         RifePoll(false);
+        PollRifeEval();
         // 채점은 새 게임 프레임의 움직임 찾기와 같은 화면에 몰리지 않게, 받아들인 프레임이 없는 화면에 한 단계씩 돌린다.
         if (m_evalJob.active && !m_acceptedThisRender) RunEvaluationStep();
         m_acceptedThisRender = false;
@@ -1488,7 +1670,7 @@ ID3D11ShaderResourceView* FrameGen::RenderRegion(double now, const FgOptions& op
     TimerPoll(m_timerEstimate);
     m_stats.estimateMs = m_timerEstimate.ms;
 
-    const bool wantRife = options.generator == FG_GENERATOR_RIFE && options.method == FG_METHOD_INTERPOLATE;
+    const bool wantRife = m_useRife;
     if (m_rife && wantRife) {
         RifeEngine::Result result;
         if (m_rife->TakeResult(result)) {
@@ -1507,6 +1689,7 @@ ID3D11ShaderResourceView* FrameGen::RenderRegion(double now, const FgOptions& op
         m_stats.rifeMs = m_rife->AverageMs();
     } else {
         m_stats.rifeState = -1;
+        m_stats.rifeMs = m_rife && RifeScoring(options) ? m_rife->AverageMs() : 0;  // 자동 방식이 블록 매칭을 쓰는 동안의 채점 시간
     }
 
     if (m_count == 0) return nullptr;
@@ -1712,7 +1895,9 @@ bool FrameGen::SlowMoGenerateStep(const FgOptions& options)
 {
     if (m_slowMoNext >= (int)m_slowMoCounts.size()) return true;
 
-    bool useRife = options.generator == FG_GENERATOR_RIFE;
+    // 슬로모션도 자동 방식이면 이 게임에서 고른 쪽으로 만든다.
+    bool useRife = options.generator == FG_GENERATOR_RIFE ||
+                   (options.generator == FG_GENERATOR_AUTO && m_profile && m_profile->rife.prefer && RifeEngine::FilesExist(RifeEngine::DefaultDirectory()));
     m_slowMoRifeLoading = false;
     if (useRife) {
         const bool sizeReady = EnsureRife(options.quality, false);

@@ -1594,3 +1594,113 @@ int RunFrameGenSeqTest(ID3D11Device* device, ID3D11DeviceContext* context, const
     fflush(stdout);
     return 0;
 }
+
+// 자동 방식 학습 시험: 녹화의 진짜 프레임을 step장씩 건너뛰어 실제 프로그램과 같은 경로(PushFrame, Render)로 넣으며
+// 게임별 학습(블록 매칭 채점과 RIFE 채점)을 돌린다. 녹화를 loops번 이어 넣고, 회마다 RIFE 채점 결과와 고른 방식을 낸다.
+// 프로필을 주면 그 학습에서 이어 하고 끝나면 저장한다.
+int RunFrameGenLearnTest(ID3D11Device* device, ID3D11DeviceContext* context, const std::wstring& dumpDir, const std::wstring& outDir,
+                         const std::wstring& profilePath, int loops, int step, int quality)
+{
+    std::vector<std::vector<uint32_t>> frames;
+    int w = 0, h = 0;
+    {
+        WIN32_FIND_DATAW fd;
+        HANDLE find = FindFirstFileW((dumpDir + L"\\frame_*_real.bmp").c_str(), &fd);
+        std::vector<std::wstring> names;
+        if (find != INVALID_HANDLE_VALUE) {
+            do names.push_back(fd.cFileName);
+            while (FindNextFileW(find, &fd));
+            FindClose(find);
+        }
+        std::sort(names.begin(), names.end());
+        for (auto& name : names) {
+            std::vector<uint32_t> rgba;
+            int fw, fh;
+            if (!LoadBmp(dumpDir + L"\\" + name, rgba, fw, fh)) continue;
+            if (!frames.empty() && frames.back() == rgba) continue;
+            w = fw;
+            h = fh;
+            frames.push_back(std::move(rgba));
+        }
+    }
+    step = std::max(1, step);
+    if ((int)frames.size() < step * 4) {
+        printf("진짜 프레임이 부족합니다: %zu장\n", frames.size());
+        return 1;
+    }
+    MakeDirectories(outDir);
+    double frameGap = 1.0 / 60.0;
+    {
+        std::ifstream timesFile(dumpDir + L"\\real_times.txt");
+        std::vector<double> times, gaps;
+        for (double v; timesFile >> v;) times.push_back(v);
+        for (size_t i = 1; i < times.size(); i++) gaps.push_back(times[i] - times[i - 1]);
+        if (gaps.size() >= 4) {
+            std::nth_element(gaps.begin(), gaps.begin() + gaps.size() / 2, gaps.end());
+            frameGap = gaps[gaps.size() / 2];
+        }
+    }
+    const double pairGap = frameGap * step;
+
+    // 진짜 프레임마다 텍스처를 만들어 둔다 (BGRA, 캡처와 같은 형식).
+    std::vector<winrt::com_ptr<ID3D11Texture2D>> textures;
+    for (int i = 0; i < (int)frames.size(); i += step) {
+        std::vector<uint32_t> bgra(frames[i].size());
+        for (size_t k = 0; k < bgra.size(); k++) {
+            uint32_t c = frames[i][k];
+            bgra[k] = (c & 0xFF00FF00) | ((c & 0xFF) << 16) | ((c >> 16) & 0xFF);
+        }
+        D3D11_TEXTURE2D_DESC td = {};
+        td.Width = w;
+        td.Height = h;
+        td.MipLevels = td.ArraySize = 1;
+        td.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+        td.SampleDesc.Count = 1;
+        td.Usage = D3D11_USAGE_DEFAULT;
+        td.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+        D3D11_SUBRESOURCE_DATA data = { bgra.data(), (UINT)w * 4, 0 };
+        winrt::com_ptr<ID3D11Texture2D> tex;
+        winrt::check_hresult(device->CreateTexture2D(&td, &data, tex.put()));
+        textures.push_back(std::move(tex));
+    }
+
+    GameProfile profile;
+    profile.name = L"learntest";
+    if (!profilePath.empty() && GetFileAttributesW(profilePath.c_str()) != INVALID_FILE_ATTRIBUTES && !profile.Load(profilePath)) {
+        printf("프로필을 읽지 못했습니다\n");
+        return 1;
+    }
+    profile.interp.Start(profile.mapSamples);
+    FrameGen fg(device, context);
+    fg.SetProfile(&profile);
+    FgOptions options;
+    options.generator = FG_GENERATOR_AUTO;
+    options.quality = quality;
+    options.learn = true;
+    options.refreshHz = 1.0 / std::max(pairGap / 2.0, 1e-3);
+
+    printf("진짜 프레임 %zu장 (%dx%d), %d장마다 하나씩 넣음 (쌍 간격 %.1f ms), %d회 반복\n", textures.size(), w, h, step, pairGap * 1000.0, loops);
+    printf("%4s %8s %8s %9s %8s %6s %6s %8s %9s\n", "회", "블록채점", "RIFE채점", "RIFE-블록", "입력", "시험중", "고름", "지금", "신경망ms");
+    std::ofstream csv(outDir + L"\\fg_learntest.csv");
+    csv << "loop,block_evals,rife_evals,gain_db,height,trying,prefer,using_rife\n";
+    double time = 1.0;
+    for (int loop = 0; loop < loops; loop++) {
+        for (auto& tex : textures) {
+            fg.PushFrame(tex.get(), w, h, time, options);
+            fg.Render(time + pairGap * 0.5, options);
+            time += pairGap;
+        }
+        const RifeLearner& r = profile.rife;
+        char height[16];
+        snprintf(height, sizeof(height), r.height ? "%d" : "기본", r.height);
+        printf("%4d %8d %8d %9.2f %8s %6s %6s %8s %9.1f\n", loop + 1, profile.interp.evalCount, r.evalCount, r.gain, height, r.Trying() ? "예" : "",
+               r.prefer ? "RIFE" : "블록", fg.UsingRife() ? "RIFE" : "블록", fg.Stats().rifeMs);
+        fflush(stdout);
+        csv << loop + 1 << "," << profile.interp.evalCount << "," << r.evalCount << "," << r.gain << "," << r.height << "," << r.Trying() << ","
+            << r.prefer << "," << fg.UsingRife() << "\n";
+    }
+    if (!fg.Stats().rifeEvals) printf("RIFE 채점이 한 번도 되지 않았습니다 (rife 폴더를 확인하세요: %s)\n", fg.TestRifeError().c_str());
+    fg.SetProfile(nullptr);
+    if (!profilePath.empty()) profile.SaveTo(profilePath);
+    return 0;
+}

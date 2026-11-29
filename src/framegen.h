@@ -23,7 +23,8 @@ using winrt::com_ptr;
 
 enum FgQuality { FG_QUALITY_FAST, FG_QUALITY_NORMAL, FG_QUALITY_HIGH, FG_QUALITY_COUNT };
 enum FgMethod { FG_METHOD_INTERPOLATE, FG_METHOD_EXTRAPOLATE, FG_METHOD_COUNT };
-enum FgGenerator { FG_GENERATOR_BLOCK, FG_GENERATOR_RIFE, FG_GENERATOR_COUNT };
+// 자동: 게임별 학습의 RIFE 채점으로 게임마다 RIFE와 블록 매칭 중 하나를 고른다 (보간만).
+enum FgGenerator { FG_GENERATOR_BLOCK, FG_GENERATOR_RIFE, FG_GENERATOR_AUTO, FG_GENERATOR_COUNT };
 // 1.6.0에서 더한 처리. 비교 측정을 위해 하나씩 끌 수 있다 (--fg-old는 모두 끈다).
 enum FgFeature {
     FG_FEATURE_STILL = 1,   // 오래 멈춰 있는 픽셀(고정 UI, 조준점)은 생성 프레임에서도 원래 픽셀을 둔다
@@ -68,6 +69,8 @@ struct FgStats {
     double rifeMs = 0;         // 신경망 한 번에 걸린 시간
     long long rifeShown = 0;   // RIFE로 합성해 보여 준 횟수
     long long rifeMissed = 0;  // 결과가 늦어 블록 매칭으로 대신한 횟수
+    int rifeAuto = -1;         // 자동 방식: -1 자동이 아님, 0 블록 매칭을 씀, 1 RIFE를 씀
+    long long rifeEvals = 0;   // 이번 확대에서 RIFE를 블록 매칭과 짝지어 채점한 횟수
 
     // 실시간에서 GPU 결과를 기다리지 않아 생긴 지연 (최근 값의 90%가 이 안에 든다)
     double acceptLagMs = 0;    // 게임 프레임을 넘긴 뒤 받아들일 때까지 (중복 검사 결과를 기다림)
@@ -101,6 +104,7 @@ public:
     ID3D11ShaderResourceView* HeldFrame() const;
 
     const FgStats& Stats() const { return m_stats; }
+    bool UsingRife() const { return m_useRife; }  // 지금 RIFE로 보여 주는지 (RIFE 방식, 또는 자동 방식이 RIFE를 고름)
 
     // 영역 추천: 최근 게임 프레임에서 자주 바뀐 곳을 감싸는 사각형 (게임 화면 전체에 대한 비율 x, y, 너비, 높이).
     enum RegionAdvice { REGION_OK, REGION_NOT_ENOUGH, REGION_STILL, REGION_EVERYWHERE };
@@ -224,7 +228,7 @@ private:
 
     struct Pending {
         com_ptr<ID3D11Texture2D> staging;
-        int kind = 0;      // 0: 채점, 1: 움직임 표본, 2: 고정 UI 격자
+        int kind = 0;      // 0: 채점, 1: 움직임 표본, 2: 고정 UI 격자, 3: RIFE 채점
         int evalGroup = 0;
         int evalIndex = 0;  // 0: 현재 값, 1: 후보, 2: 블렌딩
         UINT w = 0, h = 0;
@@ -260,7 +264,7 @@ private:
     void Project(const FlowSet& set, float t);
     void Synthesize(const Frame& a, const Frame& b, const FlowSet& set, float t, const FgParams& params, ID3D11UnorderedAccessView* out);
     void Blend(const Frame& a, const Frame& b, float t, ID3D11UnorderedAccessView* out);
-    void QueueMse(ID3D11ShaderResourceView* x, ID3D11ShaderResourceView* y, int group, int index);
+    void QueueMse(ID3D11ShaderResourceView* x, ID3D11ShaderResourceView* y, int group, int index, int kind = 0);
     float MseFromStaging(ID3D11Texture2D* staging, UINT w, UINT h);
     float BlockingMsePsnr(ID3D11ShaderResourceView* x, ID3D11ShaderResourceView* y);
     com_ptr<ID3D11Texture2D> QueueDuplicate(const Frame& a, const Frame& b);  // 두 프레임의 차이를 읽어 올 준비를 한다
@@ -320,6 +324,30 @@ private:
     bool EnsureRife(int quality, bool adapt);  // 원하는 입력 크기로 돌 수 있으면 true
     std::vector<float> RifePrepare(const Frame& f);
     void RifeUpload(const RifeEngine::Result& result);
+    void UploadFlow(RifeFlow& slot, const RifeEngine::Result& result);
+    static int RifeQualityHeight(int quality);  // 정밀도 설정이 정한 신경망 입력 높이
+
+    // RIFE 채점 (게임별 학습): 블록 매칭 채점과 같은 가린 프레임을 RIFE로도 만들어 점수를 짝짓는다.
+    // 실시간에서는 입력을 GPU에서 읽어 오고, 신경망이 실시간 요청이 없을 때 돌리고, 합성 결과의 점수를 다음 화면들에서 읽는다.
+    struct RifeEval {
+        bool active = false;
+        int group = -1;             // 짝지을 블록 매칭 채점 번호
+        long long tag = 0;
+        long long seqA = 0, seqRef = 0, seqB = 0;  // f0, 가린 f1, f2
+        com_ptr<ID3D11Texture2D> stagingA, stagingB;
+        bool submitted = false, composed = false;
+        UINT w = 0, h = 0;          // 신경망 입력 크기
+        int qualityHeight = 0;
+        float rifeDb = -1, blockDb = -1;
+        double started = 0;
+    };
+    bool WantRife(const FgOptions& options) const;     // 이번에 RIFE로 보여 줄지
+    bool RifeScoring(const FgOptions& options) const;  // RIFE도 채점할지 (학습을 켜고 RIFE나 자동 방식일 때)
+    bool StartRifeEval(const FgOptions& options, double time);
+    void PollRifeEval();
+    void FinishRifeEval();
+    com_ptr<ID3D11Texture2D> QueueRifeInput(const Frame& f);  // RIFE 입력 크기로 줄여 읽어 올 준비를 한다
+    const Frame* FindFrame(long long seq) const;
     void RifeCompose(const Frame& a, const Frame& b, const RifeFlow& rife, float t, ID3D11UnorderedAccessView* out);
     const RifeFlow* FindRife(long long seq) const;
     FgParams Effective(const FgParams& params, const FgOptions& options) const;
@@ -396,6 +424,13 @@ private:
     bool m_acceptedThisRender = false;  // 이번 화면에서 게임 프레임을 받아들였는지
 
     std::unique_ptr<RifeEngine> m_rife;
+    bool m_useRife = false;      // 지금 RIFE로 보여 주는지 (게임 프레임을 받을 때마다 정한다)
+    bool m_learn = false;        // 게임별 학습을 켰는지 (학습한 RIFE 입력 높이를 쓸지)
+    RifeEval m_rifeEval;
+    RifeFlow m_rifeEvalFlow;
+    Target m_rifeEvalOutput;
+    double m_lastRifeEval = -1e9;
+    long long m_rifeEvalTag = 0;
     UINT m_rifeW = 0, m_rifeH = 0;
     Target m_rifeInput;
     std::array<RifeFlow, 2> m_rifeResults;  // 0이 최신. 표시 시계가 앞 쌍에 있을 때를 위해 두 쌍을 보관한다
