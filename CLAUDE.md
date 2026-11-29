@@ -24,7 +24,7 @@ cmd /c "chcp 949 >nul && `"$vs\VC\Auxiliary\Build\vcvars64.bat`" >nul 2>&1 && cm
 - 사용자가 루트 exe를 실행 중이면 복사가 실패한다. 프로세스를 끄지 말고 알린다.
 - exe, `build/`, `OpenScaler.ini`, `profiles/`, `rife/`는 git에 올리지 않는다.
 - RIFE를 시험하려면 `rife` 폴더를 `build\`에도 두어야 한다 (`build\OpenScaler.exe`는 자기 옆에서 찾는다).
-- 릴리스 zip의 `rife` 폴더는 GitHub Actions가 만든다 (NuGet에서 ONNX Runtime 1.24.4, DirectML 1.15.4, Hugging Face 모델을 받아 `tools/rife_export.py`로 변환, 캐시함). 버전을 바꾸면 워크플로의 캐시 키도 바꾼다.
+- 릴리스 zip의 `rife` 폴더는 GitHub Actions가 만든다 (NuGet에서 ONNX Runtime 1.24.4, DirectML 1.15.4, Hugging Face 모델을 받아 `tools/rife_export.py`로 변환, 캐시함). 버전을 바꾸면 워크플로의 캐시 키도 바꾼다. 받는 파일은 버전이나 커밋 주소로 고정하고 SHA-256을 확인하므로 (`Get-Pinned`, pip 패키지도 버전 고정), 바꿀 때는 해시도 새로 구해 넣는다.
 - `chcp 949`는 빼지 않는다. Ninja는 컴파일러의 "참고: 포함 파일:" 줄로 헤더 의존성을 기록하는데, CMake는 이 문구를 시스템 코드 페이지(949)로 저장하고 컴파일러는 콘솔 코드 페이지로 출력한다. Claude가 쓰는 셸은 65001(UTF-8)이라 둘이 어긋나면 의존성이 하나도 기록되지 않는다. 그러면 헤더만 바꿨을 때 다시 컴파일되지 않고, 클래스 멤버를 바꾸면 옛 크기로 컴파일된 파일이 남아 힙 손상으로 죽는다. 확인: `ninja -t deps CMakeFiles/OpenScaler.dir/src/main.cpp.obj`가 `#deps 0`이 아니어야 한다.
 - GitHub CLI(`gh`)는 없다. Actions 결과는 공개 API로 확인한다 (`tools/test/waitci.ps1`).
 

@@ -37,7 +37,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: rife
-          key: rife-ort1.24.4-dml1.15.4-v4.26-${{ hashFiles('tools/rife_export.py') }}
+          key: rife-ort1.24.4-dml1.15.4-v4.26-pinned1-${{ hashFiles('tools/rife_export.py') }}
 
       - uses: actions/setup-python@v5
         if: steps.rife-cache.outputs.cache-hit != 'true'
@@ -46,6 +46,7 @@ jobs:
 
       # NuGet에서 ONNX Runtime(MIT)과 DirectML(앱과 함께 배포 허용)을 받고,
       # Hugging Face의 RIFE v4.26 학습 모델(MIT)을 tools/rife_export.py로 ONNX로 바꾼다.
+      # 받는 파일은 모두 버전이나 커밋으로 고정하고 SHA-256을 확인한다 (같은 입력이면 같은 rife 폴더, 바뀐 파일은 멈춤).
       - name: Prepare RIFE
         if: steps.rife-cache.outputs.cache-hit != 'true'
         shell: pwsh
@@ -53,24 +54,29 @@ jobs:
           $ErrorActionPreference = "Stop"
           $ProgressPreference = "SilentlyContinue"
           New-Item -ItemType Directory -Force rife, tmp | Out-Null
-          Invoke-WebRequest https://www.nuget.org/api/v2/package/Microsoft.ML.OnnxRuntime.DirectML/1.24.4 -OutFile tmp/ort.zip
+          function Get-Pinned($url, $out, $sha256) {
+            Invoke-WebRequest $url -OutFile $out
+            $actual = (Get-FileHash $out -Algorithm SHA256).Hash
+            if ($actual -ne $sha256) { throw "$out SHA-256 불일치: $actual" }
+          }
+          Get-Pinned https://www.nuget.org/api/v2/package/Microsoft.ML.OnnxRuntime.DirectML/1.24.4 tmp/ort.zip 57E9F11B73437BEF7A309496135D4C1F96B1A8E9DDBA60013FA27BFC1D788681
           Expand-Archive tmp/ort.zip tmp/ort
           Copy-Item tmp/ort/runtimes/win-x64/native/onnxruntime.dll, tmp/ort/runtimes/win-x64/native/onnxruntime_providers_shared.dll rife/
           Copy-Item tmp/ort/LICENSE rife/LICENSE-ONNXRuntime.txt
           Copy-Item tmp/ort/ThirdPartyNotices.txt rife/ThirdPartyNotices-ONNXRuntime.txt
-          Invoke-WebRequest https://www.nuget.org/api/v2/package/Microsoft.AI.DirectML/1.15.4 -OutFile tmp/dml.zip
+          Get-Pinned https://www.nuget.org/api/v2/package/Microsoft.AI.DirectML/1.15.4 tmp/dml.zip 4E7CB7DDCE8CF837A7A75DC029209B520CA0101470FCDF275C1F49736A3615B9
           Expand-Archive tmp/dml.zip tmp/dml
           Copy-Item tmp/dml/bin/x64-win/DirectML.dll rife/
           Copy-Item tmp/dml/LICENSE.txt rife/LICENSE-DirectML.txt
           Copy-Item tmp/dml/ThirdPartyNotices.txt rife/ThirdPartyNotices-DirectML.txt
-          Invoke-WebRequest https://huggingface.co/hzwer/RIFE/resolve/main/RIFEv4.26_0921.zip -OutFile tmp/model.zip
+          Get-Pinned https://huggingface.co/hzwer/RIFE/resolve/01fdc7e97404120c243c3ea7b427046e5dc7643e/RIFEv4.26_0921.zip tmp/model.zip 1FA9B9CDA3D9B8C3E301359E2595960902F97BF926C08598B0E9957A3F3F760E
           Expand-Archive tmp/model.zip tmp/model
           $pkl = Get-ChildItem tmp/model -Recurse -Filter flownet.pkl | Where-Object { $_.FullName -notmatch "__MACOSX" } | Select-Object -First 1
           if (-not $pkl) { throw "flownet.pkl을 찾지 못했습니다" }
-          python -m pip install --quiet torch==2.15.0 onnx==1.23.2 onnxscript==0.7.2 onnxruntime
+          python -m pip install --quiet torch==2.15.0 onnx==1.23.2 onnxscript==0.7.2 onnxruntime==1.32.0
           python -I tools/rife_export.py $pkl.FullName rife/rife.onnx
           if ($LASTEXITCODE -ne 0) { throw "모델 변환 실패" }
-          Invoke-WebRequest https://raw.githubusercontent.com/hzwer/Practical-RIFE/main/LICENSE -OutFile rife/LICENSE-RIFE.txt
+          Get-Pinned https://raw.githubusercontent.com/hzwer/Practical-RIFE/7840e88fec61ada933b0d27775867b5851b64b44/LICENSE rife/LICENSE-RIFE.txt 7932FB49341512B959B1744A6D9CBB39E5A1EC89DA438A34D0454D5D8DF9FECD
           Get-ChildItem rife | Select-Object Name, Length
 
       - name: Package
