@@ -894,7 +894,7 @@ void DrawFrameGenBox(Settings& s, const ScalingStatus& status, bool& changed)
 
     // 방식: 생성기와 보간/외삽을 하나로 묶었다. 기본값은 게임별 학습이 맞추는 블록 매칭 보간이다.
     // 목록 순서와 FgMode 값이 다르다 (자동은 나중에 더해 FgMode 끝에 있다).
-    static const char* const kFgModeNames[FG_MODE_COUNT] = { "블록 매칭 보간 (기본)", "RIFE 보간", "자동 (게임마다 고름)", "블록 매칭 외삽 (실험)" };
+    static const char* const kFgModeNames[FG_MODE_COUNT] = { "블록 매칭 보간 (기본)", "RIFE 보간", "자동 (게임마다 고름)", "블록 매칭 외삽" };
     static const int kModeOrder[FG_MODE_COUNT] = { FG_MODE_BLOCK, FG_MODE_RIFE, FG_MODE_AUTO, FG_MODE_EXTRAPOLATE };
     int modeIndex = 0;
     for (int i = 0; i < FG_MODE_COUNT; i++)
@@ -912,7 +912,7 @@ void DrawFrameGenBox(Settings& s, const ScalingStatus& status, bool& changed)
                  "블록 매칭 보간: 기본값이에요. 쓸수록 게임별 학습이 그 게임에 맞춰요.\n"
                  "RIFE 보간: 빠른 움직임이나 밝기 변화가 많아 블록 매칭이 깨질 때 고르세요. GPU를 더 쓰고, 준비하는 몇 초 동안과 rife 폴더가 없을 때는 블록 매칭을 써요.\n"
                  "자동: 게임마다 RIFE와 블록 매칭 중 채점이 좋은 쪽을 골라요. RIFE를 몇 초에 한 번 더 돌려 채점하므로 GPU를 조금 더 써요.\n"
-                 "블록 매칭 외삽: 화면이 늦어지는 것이 싫을 때 고르세요. 일정하게 움직이는 리듬게임 노트용 실험 기능이에요.", kModeDescs[fgMode]);
+                 "블록 매칭 외삽: 화면이 늦어지는 것이 싫을 때 고르세요. 일정하게 움직이는 리듬게임 노트에 잘 맞아요.", kModeDescs[fgMode]);
         HelpMarker(help);
     }
     if (fgMode == FG_MODE_RIFE || fgMode == FG_MODE_AUTO) {
