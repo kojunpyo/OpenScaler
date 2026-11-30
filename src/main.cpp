@@ -2142,6 +2142,13 @@ ScalingStatus AppGetStatus()
 
 const GameProfile* AppActiveProfile() { return g_scaling ? &g_scaling->profile : nullptr; }
 
+// 단축키를 등록한다. 다른 프로그램(먼저 띄운 OpenScaler 등)이 쓰고 있어 실패한 단축키는 메인 루프가 몇 초마다 다시 시도한다.
+// 시작할 때 한 번만 등록하면 상대가 꺼진 뒤에도 끝날 때까지 단축키가 듣지 않았다 (2026-12-01).
+static unsigned g_hotkeyRegistered = 0;  // 등록한 단축키 (아래 목록 순서의 비트)
+static unsigned g_hotkeyReported = 0;    // 실패를 이미 알린 단축키
+static std::string g_hotkeyMissing;      // 등록하지 못한 단축키 이름 (설정 창 경고용)
+static double g_hotkeyRetryAt = 0;
+
 static void RegisterHotkeys()
 {
     const UINT mods = MOD_ALT | MOD_SHIFT | MOD_NOREPEAT;
@@ -2149,11 +2156,25 @@ static void RegisterHotkeys()
         { HK_TOGGLE, 'S', "Alt+Shift+S" }, { HK_MENU, 'M', "Alt+Shift+M" },
         { HK_FRAMEGEN, 'F', "Alt+Shift+F" }, { HK_QUIT, 'Q', "Alt+Shift+Q" },
     };
-    for (auto& k : keys) {
-        if (!RegisterHotKey(nullptr, k.id, mods, k.vk))
-            printf("경고: 단축키 %s 등록 실패 (다른 프로그램이 사용 중일 수 있음)\n", k.name);
+    g_hotkeyMissing.clear();
+    for (int i = 0; i < (int)std::size(keys); i++) {
+        const unsigned bit = 1u << i;
+        if (g_hotkeyRegistered & bit) continue;
+        if (RegisterHotKey(nullptr, keys[i].id, mods, keys[i].vk)) {
+            g_hotkeyRegistered |= bit;
+            if (g_hotkeyReported & bit) printf("\n[단축키] %s 다시 등록함\n", keys[i].name);
+            continue;
+        }
+        if (!(g_hotkeyReported & bit)) printf("경고: 단축키 %s 등록 실패 (다른 프로그램이 사용 중일 수 있음). 몇 초마다 다시 시도합니다.\n", keys[i].name);
+        g_hotkeyReported |= bit;
+        if (!g_hotkeyMissing.empty()) g_hotkeyMissing += ", ";
+        g_hotkeyMissing += keys[i].name;
     }
+    if (g_hotkeyRegistered == 0) g_hotkeyMissing = "Alt+Shift 네 개 모두";
+    g_hotkeyRetryAt = NowSeconds() + 3.0;
 }
+
+const char* AppHotkeyWarning() { return g_hotkeyMissing.empty() ? nullptr : g_hotkeyMissing.c_str(); }
 
 // 제목에 문자열이 포함된 보이는 창을 찾는다 (테스트/자동화용).
 static HWND FindWindowByTitle(const std::wstring& needle)
@@ -2467,6 +2488,7 @@ int wmain(int argc, wchar_t** argv)
             if (duration > 0 && std::chrono::duration<double>(Clock::now() - startTime).count() > duration) break;
 
             UpdateGpuPriority();
+            if (!g_hotkeyMissing.empty() && NowSeconds() >= g_hotkeyRetryAt) RegisterHotkeys();
             if (g_scaling) {
                 if (!IsWindow(g_scaling->target)) {
                     StopScaling();

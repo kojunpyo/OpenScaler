@@ -101,4 +101,5 @@ bool AppImportProfile(const std::wstring& file, std::wstring& gameName, std::wst
 bool AppExportProfile(const std::wstring& gameName, const std::wstring& file);
 ScalingStatus AppGetStatus();
 const GameProfile* AppActiveProfile();  // 지금 확대 중인 게임의 프로필. 없으면 nullptr
+const char* AppHotkeyWarning();          // 다른 프로그램이 쓰고 있어 등록하지 못한 단축키 이름. 모두 등록했으면 nullptr
 const std::wstring& AppSettingsPath();

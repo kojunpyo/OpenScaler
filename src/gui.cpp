@@ -139,6 +139,7 @@ const char* kSubtitle = "v" OPENSCALER_VERSION "  ·  창 모드 게임 업스�
 const char* kSharpnessDesc = "확대로 흐려진 윤곽선을 또렷하게 해요. 너무 높으면 테두리가 하얗게 번져요.";
 const char* kIntegerDesc = "2배, 3배처럼 정수 배율로만 키워 픽셀이 고르게 커져요. 픽셀 아트용, 가장자리에 여백이 생길 수 있어요.";
 const char* kFpsFormat = "출력 %.0f fps · 캡처 %.0f fps";
+const char* kHotkeyBusyFormat = "다른 프로그램이 쓰는 단축키: %s";
 const char* kModeRifeDesc = "RIFE: 신경망으로 게임 프레임 사이의 움직임을 찾아 중간 프레임을 넣어요. 빠른 움직임에 강하지만 GPU를 더 쓰고, 화면이 한 프레임과 계산 시간만큼 늦어져요. 게임별 학습은 신경망 입력 크기만 맞춰요.";
 const char* kLearnRifeFormat = "RIFE: 채점 %d회 · 블록 매칭보다 %+.1f dB · 입력 %s";
 const char* kModeBlockDesc = "블록 매칭: 화면을 작은 칸으로 나눠 움직임을 찾아 중간 프레임을 넣어요. 게임별 학습으로 게임마다 값이 맞춰져요. 화면이 한 프레임 늦어져요.";
@@ -1234,6 +1235,13 @@ void DrawUi()
             HelpMarker("게임을 창 모드로, 모니터보다 낮은 해상도로 실행한 뒤 위 목록에서 고르세요.\n"
                        "게임 창에서 Alt+Shift+S를 눌러도 시작돼요.\n"
                        "확대 화면이 이 창을 가리면 Alt+Shift+S로 중지합니다.");
+        }
+        // 단축키를 다른 프로그램(먼저 띄운 OpenScaler 등)이 쓰고 있으면 알린다. 비면 메인 루프가 다시 등록한다.
+        if (const char* missing = AppHotkeyWarning()) {
+            char text[192];
+            snprintf(text, sizeof(text), kHotkeyBusyFormat, missing);
+            Description(text);
+            HelpMarker("OpenScaler가 이미 하나 떠 있거나 다른 프로그램이 같은 단축키를 쓰고 있어요. 그 프로그램을 끄면 몇 초 안에 다시 등록돼요.");
         }
     }
     EndBox();
