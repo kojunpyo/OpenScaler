@@ -446,10 +446,22 @@ void CreateRenderTarget()
     g_device->CreateRenderTargetView(backBuffer.Get(), nullptr, &g_rtv);
 }
 
+LRESULT HandleMainMessage(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp);
+
 LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 {
     // 확대 화면 위 메뉴를 그린 뒤에도 이 창의 메시지는 설정 창 컨텍스트로 처리한다.
+    // 끝나면 원래 컨텍스트로 되돌린다: 메뉴를 그리는 도중(영역 지정하기, 영역 추천)에 편집 창을 만들면 창 활성화가 바뀌며
+    // 이 창의 메시지가 그 자리에서 처리되는데, 되돌리지 않으면 메뉴가 그리지 않는 설정 창 컨텍스트로 이어 그려 꺼졌다.
+    ImGuiContext* previous = ImGui::GetCurrentContext();
     if (g_mainCtx) ImGui::SetCurrentContext(g_mainCtx);
+    const LRESULT result = HandleMainMessage(hwnd, msg, wp, lp);
+    if (previous) ImGui::SetCurrentContext(previous);
+    return result;
+}
+
+LRESULT HandleMainMessage(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
+{
     if (ImGui_ImplWin32_WndProcHandler(hwnd, msg, wp, lp)) return 1;
 
     switch (msg) {
