@@ -2210,6 +2210,22 @@ float FrameGen::TestCutScore(int a, int b, const FgParams& params)
     return CutScore(m_frames[a], m_frames[b], set);
 }
 
+std::array<float, 4> FrameGen::TestCutStats(int a, int b, const FgParams& params, double interval)
+{
+    FlowSet& set = GetFlowSet(params.cellPx);
+    Estimate(m_frames[a], m_frames[b], params, set, false, false, interval);
+    RunCutStats(m_frames[a], m_frames[b], set);
+    auto staging = GetStaging(1, 1, DXGI_FORMAT_R32G32B32A32_FLOAT);
+    m_ctx->CopyResource(staging.get(), m_cutStats.tex.get());
+    D3D11_MAPPED_SUBRESOURCE mapped;
+    check_hresult(m_ctx->Map(staging.get(), 0, D3D11_MAP_READ, 0, &mapped));
+    const float* v = static_cast<const float*>(mapped.pData);
+    const std::array<float, 4> out = { v[0], v[1], v[2], v[3] };
+    m_ctx->Unmap(staging.get(), 0);
+    RecycleStaging(staging);
+    return out;
+}
+
 std::string FrameGen::TestRifeError()
 {
     return m_rife ? m_rife->GetError() : std::string();

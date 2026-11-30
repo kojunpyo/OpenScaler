@@ -181,6 +181,8 @@ public:
     double StillMovingSeconds() const { return m_stillMoving; }             // 이번 확대에서 화면이 움직인 시간 (상자를 합치는 기준)
     // 슬롯 a, b 사이 움직임에서 믿을 수 없는 칸의 비율 (장면 전환 판단에 쓰는 값)
     float TestCutScore(int a, int b, const FgParams& params);
+    // 장면 전환 점수와 그 재료: 점수, 믿을 수 없는 칸 비율, 밝기 분포 차이, 칸 평균 밝기의 상관 r
+    std::array<float, 4> TestCutStats(int a, int b, const FgParams& params, double interval);
 
 private:
     static constexpr int kLevels = 5;  // 원본, 1/2, 1/4, 1/8, 1/16

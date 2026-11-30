@@ -1579,9 +1579,10 @@ int RunFrameGenSeqTest(ID3D11Device* device, ID3D11DeviceContext* context, const
     }
     MakeDirectories(outDir);
     double kStep = 1.0 / 60.0;
+    std::vector<double> times;  // 진짜 프레임마다의 시각 (덤프의 real_times.txt, 없으면 비어 있음)
     {
         std::ifstream timesFile(dumpDir + L"\\real_times.txt");
-        std::vector<double> times, gaps;
+        std::vector<double> gaps;
         for (double v; timesFile >> v;) times.push_back(v);
         for (size_t i = 1; i < times.size(); i++) gaps.push_back(times[i] - times[i - 1]);
         if (gaps.size() >= 4) {
@@ -1627,6 +1628,22 @@ int RunFrameGenSeqTest(ID3D11Device* device, ID3D11DeviceContext* context, const
         return n ? sum / n : 0.0;
     };
     auto dbOf = [](double mse) { return mse > 1e-9 ? 10 * std::log10(255.0 * 255.0 / mse) : 99.0; };
+
+    // 장면 전환 점수: 실제 프로그램처럼 이웃한 두 진짜 프레임과 그 사이 시간으로 잰다. 같은 장면이면 기준 0.45를 넘지 않아야 한다.
+    std::ofstream cutCsv(outDir + L"\\fg_cuts.csv");
+    cutCsv << "pair,gap_ms,score,unreliable,hist,r\n";
+    int cutOver = 0;
+    std::array<float, 4> cutMax = { -1, 0, 0, 0 };
+    for (size_t i = 0; i + 1 < frames.size(); i++) {
+        const double gap = i + 1 < times.size() && times[i + 1] > times[i] ? times[i + 1] - times[i] : kStep;
+        fg.TestLoadFrame(0, frames[i].data(), w, h);
+        fg.TestLoadFrame(1, frames[i + 1].data(), w, h);
+        const auto c = fg.TestCutStats(0, 1, defaults, gap);
+        cutCsv << i << "," << gap * 1000 << "," << c[0] << "," << c[1] << "," << c[2] << "," << c[3] << "\n";
+        cutOver += c[0] > 0.45f;
+        if (c[0] > cutMax[0]) cutMax = c;
+    }
+    const int cutPairs = (int)frames.size() - 1;
 
     int pair = 0, sinceGrid = 0;
     const int loops = std::max(1, opt.loops);
@@ -1746,6 +1763,8 @@ int RunFrameGenSeqTest(ID3D11Device* device, ID3D11DeviceContext* context, const
             for (size_t b = 0; b < nBoxes; b++) printf(" %10.2f", a.boxDb[b] / a.n);
             printf("\n");
         }
+    printf("\n장면 전환 점수: 기준 0.45를 넘은 쌍 %d개 / %d쌍, 가장 높은 점수 %.3f (믿을 수 없는 칸 %.3f, 밝기 분포 차이 %.3f, 상관 r %.3f)",
+           cutOver, cutPairs, cutMax[0], cutMax[1], cutMax[2], cutMax[3]);
     const auto found = fg.FoundStillBoxes();
     printf("\n화면이 움직인 시간 %.1f초 / 넣은 시간 %.1f초 (상자를 합치는 기준 %.0f초)\n", fg.StillMovingSeconds(), pair * pairGap, kStillBoxMinMoving);
     printf("이번에 찾은 고정 UI 상자 %zu개\n", found.size());
