@@ -70,6 +70,7 @@ struct ScalingStatus {
     double fgRealFps = 0;
     double fgEstimateMs = 0;     // 움직임 추정 (진짜 프레임마다)
     double fgSynthMs = 0;        // 합성 (화면을 그릴 때마다)
+    bool fgRifeTooSlow = false;  // RIFE가 가장 작은 입력에서도 늦어 블록 매칭 보간으로 바꿈
     int fgRifeState = -1;        // -1: 쓰지 않음, 0: 준비 중, 1: 사용 중, 2: 실패
     double fgRifeMs = 0;         // 신경망 한 번에 걸린 시간
 

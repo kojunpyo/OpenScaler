@@ -34,7 +34,8 @@ double ExtrapolateLimit(double pairGap, double typical)
 const float kZeroBias = 0.002f;
 const int kWideSearchLevel = 3;      // 1/8 영상에서 넓게 찾는다
 const int kWideSearchRadius = 16;    // 원본 기준 약 128픽셀
-const double kRifeBudget = 0.7;      // 신경망이 프레임 간격의 이 비율을 넘으면 입력 해상도를 낮춘다
+double kRifeBudget = 0.7;            // 신경망이 프레임 간격의 이 비율을 넘으면 입력 해상도를 낮춘다 (--rife-budget로 바꿈, 시험용)
+const int kRifeSlowChecks = 60;      // 가장 작은 입력에서도 이만큼의 게임 프레임 동안 늦으면 블록 매칭 보간으로 바꾼다 (30fps에서 2초)
 const double kRifeEvalPeriod = 3.0;  // RIFE 채점 주기 (초). 신경망을 한 번 더 돌리므로 블록 매칭 채점(1초)보다 드물게
 const double kSlowMoWarmup = 0.25;   // 슬로모션 녹화 직후 드라이버가 자리를 잡는 동안의 프레임은 쓰지 않는다 (초)
 const double kLongGap = 2.5;         // 보통 간격의 이 배수를 넘는 쌍은 긴 간격으로 보고 추정 설정을 바꾼다
@@ -208,7 +209,15 @@ void FrameGen::Reset()
     for (auto& set : m_flowSets) set.hasHistory = false;
     m_cutChecks.clear();
     m_cutSeq = m_cutCounted = -1;
+    m_rifeSlowChecks = 0;
+    m_rifeTooSlow = false;  // 확대를 새로 시작하거나 프레임 생성을 다시 켜면 RIFE를 다시 시도한다
+    m_stats.rifeTooSlow = false;
     ClearStill();
+}
+
+void FrameGen::SetRifeBudget(double budget)
+{
+    kRifeBudget = std::clamp(budget, 0.001, 10.0);
 }
 
 FrameGen::Target FrameGen::MakeTarget(UINT w, UINT h, DXGI_FORMAT format, bool uav)
@@ -1330,15 +1339,25 @@ bool FrameGen::EnsureRife(int quality, bool adapt)
         m_rife = std::make_unique<RifeEngine>(directory);
     }
 
-    // 프레임 간격 안에 끝나지 못하면 입력을 한 단계씩 줄인다.
+    // 프레임 간격 안에 끝나지 못하면 입력을 한 단계씩 줄인다. 가장 작은 입력에서도 늦은 채로 이어지면
+    // 이번 확대 동안 블록 매칭 보간으로 바꾼다 (점수가 아니라 시간으로만 판단한다).
     static const int kLadder[] = { 576, 384, 256, 192, 128 };
-    if (adapt && m_rife->GetState() == RifeEngine::STATE_READY && m_rife->ResultCount() >= 8 && m_interval > 0 &&
-        m_rife->AverageMs() > m_interval * 1000.0 * kRifeBudget) {
-        for (int height : kLadder) {
-            if (height < (int)m_rifeH) {
-                m_rifeHeightLimit = height;
-                break;
+    if (adapt && m_rife->GetState() == RifeEngine::STATE_READY && m_rife->ResultCount() >= 8 && m_interval > 0) {
+        if (m_rife->AverageMs() > m_interval * 1000.0 * kRifeBudget) {
+            bool lowered = false;
+            for (int height : kLadder) {
+                if (height < (int)m_rifeH) {
+                    m_rifeHeightLimit = height;
+                    lowered = true;
+                    break;
+                }
             }
+            if (!lowered && ++m_rifeSlowChecks >= kRifeSlowChecks) {
+                m_rifeTooSlow = true;
+                m_stats.rifeTooSlow = true;
+            }
+        } else {
+            m_rifeSlowChecks = 0;
         }
     }
 
@@ -1452,12 +1471,12 @@ int FrameGen::RifeQualityHeight(int quality)
 bool FrameGen::WantRife(const FgOptions& options) const
 {
     if (options.method != FG_METHOD_INTERPOLATE) return false;
-    return options.generator == FG_GENERATOR_RIFE;
+    return options.generator == FG_GENERATOR_RIFE && !m_rifeTooSlow;
 }
 
 bool FrameGen::RifeScoring(const FgOptions& options) const
 {
-    return options.learn && m_profile && options.method == FG_METHOD_INTERPOLATE && options.generator == FG_GENERATOR_RIFE;
+    return options.learn && m_profile && options.method == FG_METHOD_INTERPOLATE && options.generator == FG_GENERATOR_RIFE && !m_rifeTooSlow;
 }
 
 const FrameGen::Frame* FrameGen::FindFrame(long long seq) const

@@ -1391,7 +1391,7 @@ static void DrawOsd(ScalingSession* s)
             const FgStats& fg = g_frameGen->Stats();
             wchar_t line[160];
             static const wchar_t* const kModeLabels[FG_MODE_COUNT] = { L"블록 매칭", L"RIFE", L"외삽" };
-            const wchar_t* method = kModeLabels[FgModeOf(g_settings)];
+            const wchar_t* method = fg.rifeTooSlow ? L"블록 매칭, RIFE가 늦어 바꿈" : kModeLabels[FgModeOf(g_settings)];
             if (fg.noRoom)
                 swprintf_s(line, L"\n프레임 생성 ON (%ls)  ·  게임이 %.0f fps라 넣을 자리가 없음", method, fg.realFps);
             else if (fg.rifeState == RifeEngine::STATE_READY)
@@ -1442,7 +1442,7 @@ static void DrawOsd(ScalingSession* s)
         swprintf_s(text, L"OpenScaler: %hs%ls", kModeNames[g_settings.mode],
                    !generated                                                   ? L""
                    : FgModeOf(g_settings) == FG_MODE_EXTRAPOLATE                ? L" + 외삽"
-                   : FgModeOf(g_settings) == FG_MODE_RIFE                       ? L" + RIFE"
+                   : FgModeOf(g_settings) == FG_MODE_RIFE && !(g_frameGen && g_frameGen->RifeTooSlow()) ? L" + RIFE"
                                                                                 : L" + 블록 매칭");
         DrawLabel(s, generated ? L"일반 확대 (Bilinear), 프레임 생성 끔" : L"일반 확대 (Bilinear)", left + margin, bottom - margin, true);
         DrawLabel(s, text, (left + right) / 2 + margin, bottom - margin, true);
@@ -1601,7 +1601,7 @@ static void SlowMoRecordCapture(ScalingSession* s, double frameTime)
 // RIFE는 신경망이 GPU를 길게 쓰므로 게임과 바탕화면을 밀어내지 않도록 보통으로 둔다.
 static void UpdateGpuPriority()
 {
-    const bool rife = g_settings.frameGen && FgModeOf(g_settings) == FG_MODE_RIFE;
+    const bool rife = g_settings.frameGen && FgModeOf(g_settings) == FG_MODE_RIFE && !(g_frameGen && g_frameGen->RifeTooSlow());
     // D3DKMT_SCHEDULINGPRIORITYCLASS: 2 보통, 5 실시간
     const int wanted = !g_gpuPriorityAllowed || !g_scaling ? 2 : rife ? g_rifeGpuClass : 5;
     if (wanted == g_gpuPriorityClass) return;
@@ -2125,6 +2125,7 @@ ScalingStatus AppGetStatus()
         st.fgEstimateMs = fg.estimateMs;
         st.fgSynthMs = fg.synthMs;
         st.fgRifeState = fg.rifeState;
+        st.fgRifeTooSlow = fg.rifeTooSlow;
         st.fgRifeMs = fg.rifeMs;
     }
     st.refreshHz = g_scaling->refreshHz;
@@ -2322,6 +2323,7 @@ int wmain(int argc, wchar_t** argv)
         else if (a == L"--no-gpu-priority") g_gpuPriorityAllowed = false;
         else if (a == L"--fg-old") fgFeatures = 0;  // 비교 측정용: 1.6.0에서 더한 프레임 생성 처리를 모두 끈다
         else if (a == L"--rife-gpu-priority" && i + 1 < argc) g_rifeGpuClass = std::clamp(_wtoi(argv[++i]), 0, 5);
+        else if (a == L"--rife-budget" && i + 1 < argc) FrameGen::SetRifeBudget(_wtof(argv[++i]));
         else if (a == L"--fg-log" && i + 1 < argc) _wfopen_s(&g_fgLog, argv[++i], L"w");
         else if (a == L"--slowmo-auto" && i + 1 < argc) slowMoAuto = _wtof(argv[++i]);
         else if (a == L"--region-edit") regionEditAuto = true;

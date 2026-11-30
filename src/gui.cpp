@@ -149,6 +149,7 @@ const char* kFgRifeFormat = "게임 %.0f fps · 신경망 %.0f ms · 합성 %.1f
 const char* kRifeLoading = "RIFE 준비 중이에요. 그동안은 블록 매칭을 써요.";
 const char* kRifeFailed = "RIFE를 쓸 수 없어 블록 매칭을 써요. 실행 파일 옆 rife 폴더를 확인하세요.";
 const char* kRifeMissing = "실행 파일 옆에 rife 폴더가 없어 블록 매칭을 써요.";
+const char* kRifeTooSlow = "RIFE가 이 PC에서 제때 끝나지 않아 블록 매칭을 써요. 확대를 다시 시작하면 다시 시도해요.";
 const char* kLearnDesc = "게임 프레임을 가리고 다시 만들어 채점하며 게임마다 값을 맞춰요. 보간과 외삽은 따로 배워요. 화면은 저장하지 않아요.";
 const char* kLearnInterpFormat = "보간: 채점 %d회 · 기본값과 다른 설정 %d개";
 const char* kLearnExtrapFormat = "외삽: 채점 %d회 · 기본값과 다른 설정 %d개";
@@ -912,6 +913,7 @@ void DrawFrameGenBox(Settings& s, const ScalingStatus& status, bool& changed)
     }
     if (fgMode == FG_MODE_RIFE) {
         if (!RifeEngine::FilesExist(RifeEngine::DefaultDirectory())) Description(kRifeMissing);
+        else if (status.fgRifeTooSlow) Description(kRifeTooSlow);
         else if (status.fgRifeState == 0) Description(kRifeLoading);
         else if (status.fgRifeState == 2) Description(kRifeFailed);
     }

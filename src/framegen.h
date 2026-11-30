@@ -69,6 +69,7 @@ struct FgStats {
     double rifeMs = 0;         // 신경망 한 번에 걸린 시간
     long long rifeShown = 0;   // RIFE로 합성해 보여 준 횟수
     long long rifeMissed = 0;  // 결과가 늦어 블록 매칭으로 대신한 횟수
+    bool rifeTooSlow = false;  // 가장 작은 입력에서도 RIFE가 늦어 이번 확대 동안 블록 매칭 보간으로 바꿨다
     long long rifeEvals = 0;   // 이번 확대에서 RIFE를 블록 매칭과 짝지어 채점한 횟수
 
     // 실시간에서 GPU 결과를 기다리지 않아 생긴 지연 (최근 값의 90%가 이 안에 든다)
@@ -103,7 +104,9 @@ public:
     ID3D11ShaderResourceView* HeldFrame() const;
 
     const FgStats& Stats() const { return m_stats; }
-    bool UsingRife() const { return m_useRife; }  // 지금 RIFE로 보여 주는지 (RIFE 보간 방식)
+    bool UsingRife() const { return m_useRife; }  // 지금 RIFE로 보여 주는지 (RIFE 보간 방식이고 너무 느려 바꾸지 않았을 때)
+    bool RifeTooSlow() const { return m_rifeTooSlow; }
+    static void SetRifeBudget(double budget);     // 신경망이 게임 프레임 간격의 이 비율을 넘으면 늦다고 본다 (기본 0.7, 시험용)
 
     // 영역 추천: 최근 게임 프레임에서 자주 바뀐 곳을 감싸는 사각형 (게임 화면 전체에 대한 비율 x, y, 너비, 높이).
     enum RegionAdvice { REGION_OK, REGION_NOT_ENOUGH, REGION_STILL, REGION_EVERYWHERE };
@@ -453,6 +456,8 @@ private:
     double m_changeTime = -1;     // 마지막으로 쌓은 게임 프레임 시각
     double m_changeSeconds = 0;   // 쌓은 시간 (최대 kChangeWindow)
     int m_rifeHeightLimit = 10000;      // 너무 느려서 낮춘 입력 높이. 이번 실행 동안 유지한다
+    int m_rifeSlowChecks = 0;           // 가장 작은 입력에서 늦은 채로 이어진 게임 프레임 수
+    bool m_rifeTooSlow = false;         // 가장 작은 입력에서도 늦어 블록 매칭 보간으로 바꿈 (Reset까지, 즉 이번 확대 동안)
     float m_rifeLastInferMs = 0;
 
     std::vector<Target> m_slowMoReal;       // 녹화한 진짜 프레임 (미리 잡아 둔다)
