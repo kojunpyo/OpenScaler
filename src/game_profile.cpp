@@ -283,7 +283,6 @@ void RifeLearner::AddEvaluation(float rifeDb, float blockDb, int inputHeight, in
     if (inputHeight != current) return;  // 정밀도를 바꾼 직후처럼 다른 높이로 낸 결과
     evalCount++;
     gain = evalCount <= 20 ? gain + (d - gain) / (float)evalCount : gain * 0.95f + d * 0.05f;
-    prefer = evalCount >= kRifeMinEvals && (prefer ? gain > kRifePreferOff : gain > kRifePreferOn);
 
     // 다른 입력 높이를 하나씩 시험한다. 지금 높이가 실시간 예산을 넘으면 바로 더 작은 높이를 시험하고, 점수와 상관없이 맞춰 쓴다.
     const bool slow = !onTime;
@@ -556,7 +555,6 @@ bool GameProfile::SaveTo(const std::wstring& path) const
     os << "  \"r_gain\": " << rife.gain << ",\n";
     os << "  \"r_height\": " << rife.height << ",\n";
     os << "  \"r_adoptedCount\": " << rife.adoptedCount << ",\n";
-    os << "  \"r_prefer\": " << (rife.prefer ? 1 : 0) << ",\n";
     os << "  \"regionX\": " << regionX << ",\n";
     os << "  \"regionY\": " << regionY << ",\n";
     os << "  \"regionW\": " << regionW << ",\n";
@@ -621,7 +619,6 @@ bool GameProfile::Load(const std::wstring& path)
             if (h == option) rife.height = option;  // 후보에 없는 값은 0(정밀도 설정을 따름)
     }
     rife.adoptedCount = std::max(0, (int)ReadNumber(text, "r_adoptedCount", 0));
-    rife.prefer = rife.evalCount >= kRifeMinEvals && ReadNumber(text, "r_prefer", 0) != 0;
     genre = std::clamp((int)ReadNumber(text, "genre", genre), 0, GENRE_COUNT - 1);
     mapSamples = std::max(0, (int)ReadNumber(text, "mapSamples", 0));
     sourceW = std::max(0, (int)ReadNumber(text, "sourceW", 0));

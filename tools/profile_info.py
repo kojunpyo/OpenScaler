@@ -91,8 +91,7 @@ def summary(data):
     r_evals = data.get("r_evalCount", 0)
     if r_evals:
         height = data.get("r_height", 0)
-        rows.append(("RIFE 채점", f"{r_evals}회, 블록 매칭보다 {data.get('r_gain', 0):+.2f} dB, 입력 {height if height else '정밀도 설정'}, "
-                     f"자동 방식 {'RIFE' if data.get('r_prefer') else '블록 매칭'}"))
+        rows.append(("RIFE 채점", f"{r_evals}회, 블록 매칭보다 {data.get('r_gain', 0):+.2f} dB, 입력 {height if height else '정밀도 설정'}"))
     else:
         rows.append(("RIFE 채점", "없음"))
     rows.append(("화면 지도 표본", str(data.get("mapSamples", 0))))

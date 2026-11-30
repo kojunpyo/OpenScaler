@@ -1197,7 +1197,6 @@ void FrameGen::AcceptIncoming(double time, const FgOptions& options)
     m_count = std::min(m_count + 1, kFrames - 1);
     m_learn = options.learn;
     m_useRife = WantRife(options);
-    m_stats.rifeAuto = options.generator == FG_GENERATOR_AUTO && options.method == FG_METHOD_INTERPOLATE ? (m_useRife ? 1 : 0) : -1;
     m_acceptedThisRender = true;
     // 진행 중인 채점의 프레임은 한 칸씩 밀린다. 가장 오래된 f0이 남은 마지막 칸에 오면 더 기다리지 않고 지금 끝낸다
     // (게임 fps가 주사율에 가까워 새 프레임이 없는 화면이 드물 때). 다음 프레임을 받으면 f0이 빈 슬롯으로 밀려 덮어써진다.
@@ -1309,10 +1308,9 @@ void FrameGen::AcceptIncoming(double time, const FgOptions& options)
     m_stats.estimateMs = m_timerEstimate.ms;
 
     // RIFE: 다음 표시가 시작되기 전에 결과가 오도록 프레임이 오는 대로 넘긴다.
-    // 자동 방식에서 블록 매칭을 쓰는 동안에도 채점을 위해 신경망을 준비해 둔다 (실시간 요청은 RIFE를 쓸 때만).
-    if (options.method == FG_METHOD_INTERPOLATE && (m_useRife || RifeScoring(options))) {
-        EnsureRife(options.quality, m_useRife);
-        if (m_useRife && m_rife && m_rife->GetState() == RifeEngine::STATE_READY) {
+    if (m_useRife) {
+        EnsureRife(options.quality, true);
+        if (m_rife && m_rife->GetState() == RifeEngine::STATE_READY) {
             if (m_realtime) {
                 RifeQueue(f, m_stats.realFrames);
             } else {
@@ -1454,16 +1452,12 @@ int FrameGen::RifeQualityHeight(int quality)
 bool FrameGen::WantRife(const FgOptions& options) const
 {
     if (options.method != FG_METHOD_INTERPOLATE) return false;
-    if (options.generator == FG_GENERATOR_RIFE) return true;
-    if (options.generator != FG_GENERATOR_AUTO || !m_profile || !m_profile->rife.prefer || !m_rife) return false;
-    if (m_rife->GetState() != RifeEngine::STATE_READY) return false;
-    // 이 게임에서 RIFE가 더 좋아도 신경망이 실시간 예산을 넘으면 블록 매칭을 쓴다 (그동안 학습이 더 작은 입력을 시험한다).
-    return m_rife->ResultCount() < 4 || m_interval <= 0 || m_rife->AverageMs() <= m_interval * 1000.0 * kRifeBudget;
+    return options.generator == FG_GENERATOR_RIFE;
 }
 
 bool FrameGen::RifeScoring(const FgOptions& options) const
 {
-    return options.learn && m_profile && options.method == FG_METHOD_INTERPOLATE && options.generator != FG_GENERATOR_BLOCK;
+    return options.learn && m_profile && options.method == FG_METHOD_INTERPOLATE && options.generator == FG_GENERATOR_RIFE;
 }
 
 const FrameGen::Frame* FrameGen::FindFrame(long long seq) const
@@ -1689,7 +1683,7 @@ ID3D11ShaderResourceView* FrameGen::RenderRegion(double now, const FgOptions& op
         m_stats.rifeMs = m_rife->AverageMs();
     } else {
         m_stats.rifeState = -1;
-        m_stats.rifeMs = m_rife && RifeScoring(options) ? m_rife->AverageMs() : 0;  // 자동 방식이 블록 매칭을 쓰는 동안의 채점 시간
+        m_stats.rifeMs = 0;
     }
 
     if (m_count == 0) return nullptr;
@@ -1895,9 +1889,7 @@ bool FrameGen::SlowMoGenerateStep(const FgOptions& options)
 {
     if (m_slowMoNext >= (int)m_slowMoCounts.size()) return true;
 
-    // 슬로모션도 자동 방식이면 이 게임에서 고른 쪽으로 만든다.
-    bool useRife = options.generator == FG_GENERATOR_RIFE ||
-                   (options.generator == FG_GENERATOR_AUTO && m_profile && m_profile->rife.prefer && RifeEngine::FilesExist(RifeEngine::DefaultDirectory()));
+    bool useRife = options.generator == FG_GENERATOR_RIFE;
     m_slowMoRifeLoading = false;
     if (useRife) {
         const bool sizeReady = EnsureRife(options.quality, false);

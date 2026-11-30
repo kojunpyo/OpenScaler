@@ -64,19 +64,15 @@ private:
 };
 
 // RIFE 채점: 블록 매칭 채점과 같은 가린 게임 프레임을 RIFE로도 만들어, 같은 프레임에서 RIFE가 블록 매칭(지금 학습값)보다
-// 몇 dB 좋은지 쌓는다. 이 값으로 자동 방식이 게임마다 RIFE와 블록 매칭 중 하나를 고르고, 신경망 입력 높이도 고른다.
+// 몇 dB 좋은지 쌓는다. 이 값을 입력 높이마다 견줘 게임마다 신경망 입력 높이를 고른다.
 constexpr int kRifeHeights[] = { 256, 384, 576 };
 constexpr int kRifeHeightCount = 3;
-constexpr int kRifeMinEvals = 30;          // 자동 방식이 RIFE를 고르려면 이만큼 채점이 쌓여야 한다
-constexpr float kRifePreferOn = 0.3f;      // RIFE가 평균 이만큼(dB) 좋으면 RIFE로 바꾼다
-constexpr float kRifePreferOff = 0.1f;     // RIFE를 쓰는 동안 이 아래로 내려가면 블록 매칭으로 돌아간다 (자주 오가지 않게)
 
 struct RifeLearner {
     int evalCount = 0;            // 짝지어 채점한 횟수
     float gain = 0;               // RIFE - 블록 매칭 (dB)의 최근 평균. 채점이 적을 때는 산술 평균, 쌓이면 지수 평균
     int height = 0;               // 학습한 신경망 입력 높이 (0이면 정밀도 설정을 따른다)
     int adoptedCount = 0;         // 입력 높이를 바꾼 횟수
-    bool prefer = false;          // 자동 방식에서 RIFE를 쓴다
 
     // 지금 써야 할 입력 높이 (높이를 시험하는 중이면 시험할 높이). qualityHeight: 정밀도 설정이 정한 높이
     int Wanted(int qualityHeight) const { return m_trialHeight ? m_trialHeight : height ? height : qualityHeight; }

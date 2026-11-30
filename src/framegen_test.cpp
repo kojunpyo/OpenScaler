@@ -712,7 +712,6 @@ int RunFrameGenCiTest(ID3D11Device* device, ID3D11DeviceContext* context, const 
         saved.rife.evalCount = 45;
         saved.rife.gain = 0.5f;
         saved.rife.height = 256;
-        saved.rife.prefer = true;
         saved.SetRegion(0.1f, 0.2f, 0.5f, 0.6f);
         saved.stillBoxes.push_back({ 0.05f, 0.8f, 0.2f, 0.1f, 3.0f, 16.0f / 9.0f });
         const std::wstring path = outDir + L"\\citest_profile.json";
@@ -723,7 +722,7 @@ int RunFrameGenCiTest(ID3D11Device* device, ID3D11DeviceContext* context, const 
         check(loaded.interp.params.cellPx == 8 && std::fabs(loaded.interp.params.smoothness - 0.004f) < 1e-6f && loaded.interp.evalCount == 123,
               "보간 학습값");
         check(loaded.extrap.params.coarseRadius == 16, "외삽 학습값");
-        check(loaded.rife.evalCount == 45 && std::fabs(loaded.rife.gain - 0.5f) < 1e-4f && loaded.rife.height == 256 && loaded.rife.prefer,
+        check(loaded.rife.evalCount == 45 && std::fabs(loaded.rife.gain - 0.5f) < 1e-4f && loaded.rife.height == 256,
               "RIFE 채점");
         check(loaded.HasRegion() && std::fabs(loaded.regionX - 0.1f) < 1e-4f && std::fabs(loaded.regionH - 0.6f) < 1e-4f, "프레임 생성 영역");
         check(loaded.stillBoxes.size() == 1 && std::fabs(loaded.stillBoxes[0].x - 0.05f) < 1e-4f && loaded.stillBoxes[0].confidence == 3.0f,
@@ -760,17 +759,17 @@ int RunFrameGenCiTest(ID3D11Device* device, ID3D11DeviceContext* context, const 
         check(ok, "붙은 상자: 두 상자 모두 +1, 넓어지지 않음");
     }
 
-    // 5. RIFE 선택 규칙 ----------------------------------------------------------------------
-    printf("\n[CI 시험] RIFE 선택\n");
+    // 5. RIFE 입력 높이 규칙 -----------------------------------------------------------------
+    printf("\n[CI 시험] RIFE 입력 높이\n");
     {
         RifeLearner r;
         const int quality = 384;
-        for (int i = 0; i < kRifeMinEvals - 1; i++) r.AddEvaluation(31.0f, 30.0f, r.Wanted(quality), quality, true);
-        check(!r.prefer, "채점이 30회가 되기 전에는 블록 매칭");
-        r.AddEvaluation(31.0f, 30.0f, r.Wanted(quality), quality, true);
-        check(r.prefer, "30회에서 RIFE가 0.3dB 넘게 좋으면 RIFE");
-        for (int i = 0; i < 60; i++) r.AddEvaluation(29.0f, 30.0f, r.Wanted(quality), quality, true);
-        check(!r.prefer, "RIFE가 나빠지면 블록 매칭으로 돌아감");
+        for (int i = 0; i < 10; i++) r.AddEvaluation(31.0f, 30.0f, r.Wanted(quality), quality, true);
+        check(!r.Trying() && r.Wanted(quality) == quality && r.evalCount == 10, "처음에는 정밀도 설정의 높이");
+        r.AddEvaluation(31.0f, 30.0f, r.Wanted(quality), quality, false);
+        check(r.Trying() && r.Wanted(quality) == 256, "실시간 예산을 넘으면 더 작은 높이를 시험");
+        for (int i = 0; i < 6; i++) r.AddEvaluation(30.5f, 30.0f, r.Wanted(quality), quality, true);
+        check(!r.Trying() && r.height == 256, "예산 때문에 시험한 작은 높이는 점수와 상관없이 씀");
     }
 
     printf("\n[CI 시험] %s (실패 %d)\n", failures ? "실패" : "통과", failures);
@@ -1779,8 +1778,8 @@ int RunFrameGenSeqTest(ID3D11Device* device, ID3D11DeviceContext* context, const
     return 0;
 }
 
-// 자동 방식 학습 시험: 녹화의 진짜 프레임을 step장씩 건너뛰어 실제 프로그램과 같은 경로(PushFrame, Render)로 넣으며
-// 게임별 학습(블록 매칭 채점과 RIFE 채점)을 돌린다. 녹화를 loops번 이어 넣고, 회마다 RIFE 채점 결과와 고른 방식을 낸다.
+// RIFE 학습 시험: 녹화의 진짜 프레임을 step장씩 건너뛰어 실제 프로그램과 같은 경로(PushFrame, Render)로 넣으며
+// 게임별 학습(블록 매칭 채점과 RIFE 채점)을 돌린다. 녹화를 loops번 이어 넣고, 회마다 RIFE 채점 결과와 고른 입력 높이를 낸다.
 // 프로필을 주면 그 학습에서 이어 하고 끝나면 저장한다.
 int RunFrameGenLearnTest(ID3D11Device* device, ID3D11DeviceContext* context, const std::wstring& dumpDir, const std::wstring& outDir,
                          const std::wstring& profilePath, int loops, int step, int quality)
@@ -1858,15 +1857,15 @@ int RunFrameGenLearnTest(ID3D11Device* device, ID3D11DeviceContext* context, con
     FrameGen fg(device, context);
     fg.SetProfile(&profile);
     FgOptions options;
-    options.generator = FG_GENERATOR_AUTO;
+    options.generator = FG_GENERATOR_RIFE;
     options.quality = quality;
     options.learn = true;
     options.refreshHz = 1.0 / std::max(pairGap / 2.0, 1e-3);
 
     printf("진짜 프레임 %zu장 (%dx%d), %d장마다 하나씩 넣음 (쌍 간격 %.1f ms), %d회 반복\n", textures.size(), w, h, step, pairGap * 1000.0, loops);
-    printf("%4s %8s %8s %9s %8s %6s %6s %8s %9s\n", "회", "블록채점", "RIFE채점", "RIFE-블록", "입력", "시험중", "고름", "지금", "신경망ms");
+    printf("%4s %8s %8s %9s %8s %6s %9s\n", "회", "블록채점", "RIFE채점", "RIFE-블록", "입력", "시험중", "신경망ms");
     std::ofstream csv(outDir + L"\\fg_learntest.csv");
-    csv << "loop,block_evals,rife_evals,gain_db,height,trying,prefer,using_rife\n";
+    csv << "loop,block_evals,rife_evals,gain_db,height,trying\n";
     double time = 1.0;
     for (int loop = 0; loop < loops; loop++) {
         for (auto& tex : textures) {
@@ -1877,11 +1876,10 @@ int RunFrameGenLearnTest(ID3D11Device* device, ID3D11DeviceContext* context, con
         const RifeLearner& r = profile.rife;
         char height[16];
         snprintf(height, sizeof(height), r.height ? "%d" : "기본", r.height);
-        printf("%4d %8d %8d %9.2f %8s %6s %6s %8s %9.1f\n", loop + 1, profile.interp.evalCount, r.evalCount, r.gain, height, r.Trying() ? "예" : "",
-               r.prefer ? "RIFE" : "블록", fg.UsingRife() ? "RIFE" : "블록", fg.Stats().rifeMs);
+        printf("%4d %8d %8d %9.2f %8s %6s %9.1f\n", loop + 1, profile.interp.evalCount, r.evalCount, r.gain, height, r.Trying() ? "예" : "",
+               fg.Stats().rifeMs);
         fflush(stdout);
-        csv << loop + 1 << "," << profile.interp.evalCount << "," << r.evalCount << "," << r.gain << "," << r.height << "," << r.Trying() << ","
-            << r.prefer << "," << fg.UsingRife() << "\n";
+        csv << loop + 1 << "," << profile.interp.evalCount << "," << r.evalCount << "," << r.gain << "," << r.height << "," << r.Trying() << "\n";
     }
     if (!fg.Stats().rifeEvals) printf("RIFE 채점이 한 번도 되지 않았습니다 (rife 폴더를 확인하세요: %s)\n", fg.TestRifeError().c_str());
     fg.SetProfile(nullptr);

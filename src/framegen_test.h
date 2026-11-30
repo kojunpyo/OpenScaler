@@ -51,8 +51,8 @@ struct SeqTestOptions {
 int RunFrameGenSeqTest(ID3D11Device* device, ID3D11DeviceContext* context, const std::wstring& dumpDir, const std::wstring& outDir,
                        const SeqTestOptions& options);
 
-// 자동 방식 학습 시험 (--fg-learntest 덤프 출력 [--learn-profile 파일.json] [--learn-loops 40] [--learn-step 2]):
-// 녹화를 실제 경로로 반복해 넣으며 블록 매칭과 RIFE 채점을 쌓고, 회마다 RIFE가 블록 매칭보다 몇 dB 좋은지와 고른 방식을 낸다.
+// RIFE 학습 시험 (--fg-learntest 덤프 출력 [--learn-profile 파일.json] [--learn-loops 40] [--learn-step 2]):
+// 녹화를 실제 경로로 반복해 넣으며 블록 매칭과 RIFE 채점을 쌓고, 회마다 RIFE가 블록 매칭보다 몇 dB 좋은지와 고른 입력 높이를 낸다.
 int RunFrameGenLearnTest(ID3D11Device* device, ID3D11DeviceContext* context, const std::wstring& dumpDir, const std::wstring& outDir,
                          const std::wstring& profilePath, int loops, int step, int quality);
 

@@ -140,10 +140,6 @@ const char* kSharpnessDesc = "확대로 흐려진 윤곽선을 또렷하게 해�
 const char* kIntegerDesc = "2배, 3배처럼 정수 배율로만 키워 픽셀이 고르게 커져요. 픽셀 아트용, 가장자리에 여백이 생길 수 있어요.";
 const char* kFpsFormat = "출력 %.0f fps · 캡처 %.0f fps";
 const char* kModeRifeDesc = "RIFE: 신경망으로 게임 프레임 사이의 움직임을 찾아 중간 프레임을 넣어요. 빠른 움직임에 강하지만 GPU를 더 쓰고, 화면이 한 프레임과 계산 시간만큼 늦어져요. 게임별 학습은 신경망 입력 크기만 맞춰요.";
-const char* kModeAutoDesc = "자동: 게임별 학습이 같은 장면을 RIFE와 블록 매칭으로 함께 채점해, RIFE가 확실히 좋고 제때 끝나는 게임에서만 RIFE를 써요. 채점이 쌓이기 전에는 블록 매칭을 써요.";
-const char* kAutoNowFormat = "지금 %s · RIFE 채점 %d회, 블록 매칭보다 %+.1f dB";
-const char* kAutoWaiting = "지금 블록 매칭 · RIFE 채점을 모으는 중이에요";
-const char* kAutoNoLearn = "게임별 학습이 꺼져 있어 블록 매칭을 써요";
 const char* kLearnRifeFormat = "RIFE: 채점 %d회 · 블록 매칭보다 %+.1f dB · 입력 %s";
 const char* kModeBlockDesc = "블록 매칭: 화면을 작은 칸으로 나눠 움직임을 찾아 중간 프레임을 넣어요. 게임별 학습으로 게임마다 값이 맞춰져요. 화면이 한 프레임 늦어져요.";
 const char* kModeExtrapolateDesc = "외삽: 지금까지의 움직임으로 다음 게임 프레임이 오기 전 장면을 미리 만들어요. 늦어지지 않지만 덜 정확해요.";
@@ -805,7 +801,7 @@ void DrawLearning(const ScalingStatus& status)
                  p.blendTol, defaults.blendTol, p.useMap ? "씀" : "안 씀", defaults.useMap ? "씀" : "안 씀");
         HelpMarker(detail);
     }
-    // RIFE 채점 (자동 방식이나 RIFE를 쓴 적이 있을 때만)
+    // RIFE 채점 (RIFE를 쓴 적이 있을 때만)
     if (view->rife.evalCount > 0) {
         char heightText[32];
         if (view->rife.height > 0) snprintf(heightText, sizeof(heightText), "%dp", view->rife.height);
@@ -813,8 +809,8 @@ void DrawLearning(const ScalingStatus& status)
         char text[192];
         snprintf(text, sizeof(text), kLearnRifeFormat, view->rife.evalCount, view->rife.gain, heightText);
         Description(text);
-        HelpMarker("같은 장면을 RIFE와 블록 매칭으로 함께 만들어 채점한 결과예요. 자동 방식은 채점이 30회 넘게 쌓이고 RIFE가 0.3dB 넘게 좋을 때 RIFE를 쓰고, "
-                   "0.1dB 아래로 내려가면 블록 매칭으로 돌아가요.\n입력은 신경망에 넣는 영상의 높이예요. 이 게임에서 점수와 시간이 맞는 크기를 골라요.");
+        HelpMarker("같은 장면을 RIFE와 블록 매칭으로 함께 만들어 채점한 결과예요. 채점은 가린 게임 프레임과의 픽셀 차이라, 눈으로 보는 부드러움과는 다를 수 있어요.\n"
+                   "입력은 신경망에 넣는 영상의 높이예요. 이 게임에서 점수와 시간이 맞는 크기를 골라요.");
     }
     // 그래프는 지금 고른 방식의 학습을 보여 준다.
     const bool showExtrap = FgModeOf(AppSettings()) == FG_MODE_EXTRAPOLATE;
@@ -892,10 +888,10 @@ void DrawFrameGenBox(Settings& s, const ScalingStatus& status, bool& changed)
     HelpMarker("게임 프레임 사이에 새 프레임을 만들어 넣어 화면을 부드럽게 해요. 보간은 화면이 한 프레임 늦어져요.");
     const int fgMode = FgModeOf(s);
 
-    // 방식: 생성기와 보간/외삽을 하나로 묶었다. 기본값은 게임별 학습이 맞추는 블록 매칭 보간이다.
-    // 목록 순서와 FgMode 값이 다르다 (자동은 나중에 더해 FgMode 끝에 있다).
-    static const char* const kFgModeNames[FG_MODE_COUNT] = { "블록 매칭 보간 (기본)", "RIFE 보간", "자동 (게임마다 고름)", "블록 매칭 외삽" };
-    static const int kModeOrder[FG_MODE_COUNT] = { FG_MODE_BLOCK, FG_MODE_RIFE, FG_MODE_AUTO, FG_MODE_EXTRAPOLATE };
+    // 방식: 생성기와 보간/외삽을 하나로 묶었다. 기본값은 RIFE 보간이다 (2026-11-30, 실제 게임에서 눈으로 보기에 가장 나았다).
+    // 목록 순서와 FgMode 값이 다르다.
+    static const char* const kFgModeNames[FG_MODE_COUNT] = { "RIFE 보간 (기본)", "블록 매칭 보간", "블록 매칭 외삽" };
+    static const int kModeOrder[FG_MODE_COUNT] = { FG_MODE_RIFE, FG_MODE_BLOCK, FG_MODE_EXTRAPOLATE };
     int modeIndex = 0;
     for (int i = 0; i < FG_MODE_COUNT; i++)
         if (kModeOrder[i] == fgMode) modeIndex = i;
@@ -906,28 +902,18 @@ void DrawFrameGenBox(Settings& s, const ScalingStatus& status, bool& changed)
         changed = true;
     }
     {
-        static const char* const kModeDescs[FG_MODE_COUNT] = { kModeBlockDesc, kModeRifeDesc, kModeExtrapolateDesc, kModeAutoDesc };
+        static const char* const kModeDescs[FG_MODE_COUNT] = { kModeBlockDesc, kModeRifeDesc, kModeExtrapolateDesc };
         char help[1024];
         snprintf(help, sizeof(help), "%s\n\n"
-                 "블록 매칭 보간: 기본값이에요. 쓸수록 게임별 학습이 그 게임에 맞춰요.\n"
-                 "RIFE 보간: 빠른 움직임이나 밝기 변화가 많아 블록 매칭이 깨질 때 고르세요. GPU를 더 쓰고, 준비하는 몇 초 동안과 rife 폴더가 없을 때는 블록 매칭을 써요.\n"
-                 "자동: 게임마다 RIFE와 블록 매칭 중 채점이 좋은 쪽을 골라요. RIFE를 몇 초에 한 번 더 돌려 채점하므로 GPU를 조금 더 써요.\n"
+                 "RIFE 보간: 기본값이에요. 움직임이 자연스럽고 덜 깨져요. GPU를 더 쓰고, 준비하는 몇 초 동안과 rife 폴더가 없을 때는 블록 매칭을 써요.\n"
+                 "블록 매칭 보간: GPU가 모자라 RIFE가 끊길 때 고르세요. 가볍고, 쓸수록 게임별 학습이 그 게임에 맞춰요.\n"
                  "블록 매칭 외삽: 화면이 늦어지는 것이 싫을 때 고르세요. 일정하게 움직이는 리듬게임 노트에 잘 맞아요.", kModeDescs[fgMode]);
         HelpMarker(help);
     }
-    if (fgMode == FG_MODE_RIFE || fgMode == FG_MODE_AUTO) {
+    if (fgMode == FG_MODE_RIFE) {
         if (!RifeEngine::FilesExist(RifeEngine::DefaultDirectory())) Description(kRifeMissing);
-        else if (fgMode == FG_MODE_RIFE && status.fgRifeState == 0) Description(kRifeLoading);
-        else if (fgMode == FG_MODE_RIFE && status.fgRifeState == 2) Description(kRifeFailed);
-        else if (fgMode == FG_MODE_AUTO && status.fgActive) {
-            const GameProfile* profile = AppActiveProfile();
-            char autoText[160];
-            if (!s.fgLearn) snprintf(autoText, sizeof(autoText), "%s", kAutoNoLearn);
-            else if (profile && profile->rife.evalCount > 0)
-                snprintf(autoText, sizeof(autoText), kAutoNowFormat, status.fgRifeAuto == 1 ? "RIFE" : "블록 매칭", profile->rife.evalCount, profile->rife.gain);
-            else snprintf(autoText, sizeof(autoText), "%s", kAutoWaiting);
-            Description(autoText);
-        }
+        else if (status.fgRifeState == 0) Description(kRifeLoading);
+        else if (status.fgRifeState == 2) Description(kRifeFailed);
     }
 
     static const char* const kMultiplierNames[] = { "자동 (주사율까지)", "2배", "3배", "4배" };

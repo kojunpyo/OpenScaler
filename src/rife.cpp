@@ -429,7 +429,7 @@ void RifeEngine::Worker()
         }
         if (!Infer(m_session, request, result)) break;
         {
-            // 채점 결과도 같은 크기의 세션이므로 시간에 넣는다 (자동 방식이 블록 매칭을 쓰는 동안 RIFE 시간을 아는 유일한 값).
+            // 채점 결과도 같은 크기의 세션이므로 시간에 넣는다 (입력 높이를 고를 때 이 시간으로 실시간 예산을 본다).
             std::lock_guard<std::mutex> lock(m_mutex);
             m_averageMs = m_averageMs <= 0 ? result.ms : m_averageMs * 0.9 + result.ms * 0.1;
             m_resultCount++;

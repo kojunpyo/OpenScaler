@@ -24,7 +24,7 @@ using winrt::com_ptr;
 enum FgQuality { FG_QUALITY_FAST, FG_QUALITY_NORMAL, FG_QUALITY_HIGH, FG_QUALITY_COUNT };
 enum FgMethod { FG_METHOD_INTERPOLATE, FG_METHOD_EXTRAPOLATE, FG_METHOD_COUNT };
 // 자동: 게임별 학습의 RIFE 채점으로 게임마다 RIFE와 블록 매칭 중 하나를 고른다 (보간만).
-enum FgGenerator { FG_GENERATOR_BLOCK, FG_GENERATOR_RIFE, FG_GENERATOR_AUTO, FG_GENERATOR_COUNT };
+enum FgGenerator { FG_GENERATOR_BLOCK, FG_GENERATOR_RIFE, FG_GENERATOR_COUNT };
 // 1.6.0에서 더한 처리. 비교 측정을 위해 하나씩 끌 수 있다 (--fg-old는 모두 끈다).
 enum FgFeature {
     FG_FEATURE_STILL = 1,   // 오래 멈춰 있는 픽셀(고정 UI, 조준점)은 생성 프레임에서도 원래 픽셀을 둔다
@@ -69,7 +69,6 @@ struct FgStats {
     double rifeMs = 0;         // 신경망 한 번에 걸린 시간
     long long rifeShown = 0;   // RIFE로 합성해 보여 준 횟수
     long long rifeMissed = 0;  // 결과가 늦어 블록 매칭으로 대신한 횟수
-    int rifeAuto = -1;         // 자동 방식: -1 자동이 아님, 0 블록 매칭을 씀, 1 RIFE를 씀
     long long rifeEvals = 0;   // 이번 확대에서 RIFE를 블록 매칭과 짝지어 채점한 횟수
 
     // 실시간에서 GPU 결과를 기다리지 않아 생긴 지연 (최근 값의 90%가 이 안에 든다)
@@ -104,7 +103,7 @@ public:
     ID3D11ShaderResourceView* HeldFrame() const;
 
     const FgStats& Stats() const { return m_stats; }
-    bool UsingRife() const { return m_useRife; }  // 지금 RIFE로 보여 주는지 (RIFE 방식, 또는 자동 방식이 RIFE를 고름)
+    bool UsingRife() const { return m_useRife; }  // 지금 RIFE로 보여 주는지 (RIFE 보간 방식)
 
     // 영역 추천: 최근 게임 프레임에서 자주 바뀐 곳을 감싸는 사각형 (게임 화면 전체에 대한 비율 x, y, 너비, 높이).
     enum RegionAdvice { REGION_OK, REGION_NOT_ENOUGH, REGION_STILL, REGION_EVERYWHERE };
@@ -345,7 +344,7 @@ private:
         double started = 0;
     };
     bool WantRife(const FgOptions& options) const;     // 이번에 RIFE로 보여 줄지
-    bool RifeScoring(const FgOptions& options) const;  // RIFE도 채점할지 (학습을 켜고 RIFE나 자동 방식일 때)
+    bool RifeScoring(const FgOptions& options) const;  // RIFE도 채점할지 (학습을 켜고 RIFE 방식일 때, 입력 높이를 고른다)
     bool StartRifeEval(const FgOptions& options, double time);
     void PollRifeEval();
     void FinishRifeEval();
