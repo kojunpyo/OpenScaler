@@ -157,7 +157,7 @@ const char* kLearnExtrapFormat = "외삽: 채점 %d회 · 기본값과 다른 �
 const char* kGraphLegend = "진한 선: 프레임 생성 · 연한 선: 단순 섞기";
 const char* kGraphLegendExtrap = "진한 선: 외삽 · 연한 선: 앞 프레임 그대로";
 const char* kNoProfiles = "아직 기록이 없어요. 프레임 생성을 켜고 게임을 확대하면 생겨요.";
-const char* kNoHistory = "채점이 20번 쌓이면 그래프가 나와요";
+const char* kNoHistory = "채점이 40번 쌓이면 그래프가 나와요";
 const char* kSlowMoDesc = "짧게 녹화해 프레임을 채운 뒤 느리게 틀어요. 고주사율 모니터가 없어도 그 모니터에서 보일 장면을 모두 볼 수 있어요. 프레임 생성이 꺼져 있어도 돼요.";
 const char* kSlowMoIdle = "확대를 시작하면 쓸 수 있어요";
 const char* kSlowMoPlan = "%d초 녹화 > %d장 > %.1f초 동안 재생";
@@ -672,6 +672,8 @@ std::vector<std::wstring> g_profileNames;
 std::wstring g_profileSelected;
 GameProfile g_profileView;
 bool g_profileViewValid = false;
+std::wstring g_sessionGame;         // 마지막으로 확대한 게임. 아직 저장한 기록이 없어도 목록에 보여 준다
+bool g_profileSelectedSaved = false;  // 고른 게임의 기록 파일이 있는지
 
 std::wstring g_shareMessage;  // 가져오기/내보내기 결과
 
@@ -714,9 +716,34 @@ void DrawShareMessage()
     ImGui::PopTextWrapPos();
 }
 
+// 확대를 시작하거나 확대 중에 프레임 생성을 켜면 그 게임을 고른다. 그 뒤에 직접 다른 게임을 고르면 그대로 둔다.
+void FollowActiveGame(const ScalingStatus& status)
+{
+    static HWND lastTarget = nullptr;
+    static std::wstring lastName;
+    static bool lastFrameGen = false;
+    const GameProfile* active = status.active ? AppActiveProfile() : nullptr;
+    const HWND target = active ? status.target : nullptr;
+    const std::wstring name = active ? active->name : L"";
+    const bool frameGen = AppSettings().frameGen;
+    const bool sessionChanged = target != lastTarget || name != lastName;
+    if (active && (sessionChanged || (frameGen && !lastFrameGen))) {
+        g_sessionGame = name;
+        g_profileSelected = name;
+    }
+    if (sessionChanged) g_profileViewValid = false;  // 확대를 끝내며 저장한 기록을 다시 읽는다
+    lastTarget = target;
+    lastName = name;
+    lastFrameGen = frameGen;
+}
+
 void RefreshProfiles()
 {
     g_profileNames = ListProfiles(ProfilesDirectory());
+    auto listed = [](const std::wstring& name) { return std::find(g_profileNames.begin(), g_profileNames.end(), name) != g_profileNames.end(); };
+    g_profileSelectedSaved = listed(g_profileSelected);
+    if (!g_sessionGame.empty() && !listed(g_sessionGame))
+        g_profileNames.insert(std::lower_bound(g_profileNames.begin(), g_profileNames.end(), g_sessionGame), g_sessionGame);
     if (std::find(g_profileNames.begin(), g_profileNames.end(), g_profileSelected) == g_profileNames.end()) {
         g_profileSelected = g_profileNames.empty() ? L"" : g_profileNames.front();
         g_profileViewValid = false;
@@ -724,11 +751,12 @@ void RefreshProfiles()
     if (!g_profileViewValid && !g_profileSelected.empty()) {
         g_profileView = GameProfile();
         g_profileView.name = g_profileSelected;
-        g_profileViewValid = g_profileView.Load(ProfilePath(ProfilesDirectory(), g_profileSelected));
+        g_profileView.Load(ProfilePath(ProfilesDirectory(), g_profileSelected));  // 파일이 없으면 빈 기록으로 보여 준다
+        g_profileViewValid = true;
     }
 }
 
-// 점수 변화 그래프: 각진 테두리 안에 픽셀 굵기의 선으로 그린다.
+// 점수 변화 그래프: 각진 테두리 안에 픽셀 굵기의 선으로 그린다. 점수가 모자라면 빈 판만 그려 자리를 지킨다.
 void DrawScoreGraph(const std::vector<float>& motion, const std::vector<float>& blend)
 {
     const float u = (float)P;
@@ -763,10 +791,12 @@ void DrawScoreGraph(const std::vector<float>& motion, const std::vector<float>& 
 
 void DrawLearning(const ScalingStatus& status)
 {
+    FollowActiveGame(status);
     RefreshProfiles();
     const GameProfile* active = AppActiveProfile();
 
-    if (g_profileNames.empty() && !(active && active->interp.evalCount + active->extrap.evalCount > 0)) {
+    if (g_profileNames.empty()) {
+        DrawScoreGraph({}, {});
         Description(kNoProfiles);
         if (g_inOverlay) return;
         ImportProfileButton();
@@ -834,6 +864,7 @@ void DrawLearning(const ScalingStatus& status)
         Description(showExtrap ? kGraphLegendExtrap : kGraphLegend);
         HelpMarker("최근 채점 점수예요 (dB, 높을수록 정답에 가까워요). 진한 선이 연한 선보다 위에 있으면 학습한 값이 단순한 방법보다 나아요.");
     } else {
+        DrawScoreGraph({}, {});
         Description(kNoHistory);
     }
 
@@ -853,19 +884,22 @@ void DrawLearning(const ScalingStatus& status)
         Description(kOverlayShareNote);
         return;
     }
+    ImGui::BeginDisabled(!g_profileSelectedSaved && view->interp.evalCount + view->extrap.evalCount == 0);  // 아직 내보낼 기록이 없다
     if (ImGui::Button("공유용으로 내보내기")) {
         const std::wstring file = PickProfileFile(true, ProfilePath(L"", g_profileSelected).substr(1));
         if (!file.empty())
             g_shareMessage = AppExportProfile(g_profileSelected, file) ? L"내보냈어요: " + file : L"파일을 저장하지 못했어요.";
     }
+    ImGui::EndDisabled();
     ImGui::SameLine();
     ImportProfileButton();
     HelpMarker(kShareDesc);
     DrawShareMessage();
 
-    ImGui::BeginDisabled(isActive);
+    ImGui::BeginDisabled(isActive || !g_profileSelectedSaved);
     if (ImGui::Button("이 게임 기록 지우기")) {
         DeleteFileW(ProfilePath(ProfilesDirectory(), g_profileSelected).c_str());
+        if (g_sessionGame == g_profileSelected) g_sessionGame.clear();
         g_profileViewValid = false;
     }
     ImGui::EndDisabled();
