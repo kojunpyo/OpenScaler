@@ -570,18 +570,20 @@ void CSStill(uint3 id : SV_DispatchThreadID)
 }
 
 // ---------------------------------------------------------------------------
-// 고정 UI 상자 찾기: 8x8 픽셀 묶음마다 고정 UI 증거가 192 이상인 픽셀의 비율(x)과 둘레가 움직인 비율의 평균(y).
+// 고정 UI 상자 찾기: 8x8 픽셀 묶음마다 고정 UI 증거가 192 이상인 픽셀의 비율(x), 둘레가 움직인 비율의 평균(y),
+// 무늬가 있고 192쌍 넘게 이어서 같았던 픽셀의 비율(z). z는 둘레도 UI라 증거가 쌓이지 않는 UI 안쪽을 상자에 넣는 데만 쓴다.
 // CPU가 이 작은 격자를 읽어 상자로 묶는다 (5초마다).
 // ---------------------------------------------------------------------------
 
 Texture2D<uint> stillGridIn : register(t0);
-RWTexture2D<float2> stillGridOut : register(u0);
+Texture2D<float4> stillGridColor : register(t1);  // 마지막 게임 프레임 (무늬를 본다)
+RWTexture2D<float4> stillGridOut : register(u0);
 
 [numthreads(8, 8, 1)]
 void CSStillGrid(uint3 id : SV_DispatchThreadID)
 {
     if (any(id.xy >= (uint2)gridSize)) return;
-    float ui = 0, moving = 0, n = 0;
+    float ui = 0, moving = 0, quiet = 0, n = 0;
     [loop] for (int y = 0; y < 8; y++)
     {
         [loop] for (int x = 0; x < 8; x++)
@@ -591,10 +593,59 @@ void CSStillGrid(uint3 id : SV_DispatchThreadID)
             uint s = stillGridIn.Load(int3(q, 0));
             ui += (s >> 24) >= 192 ? 1.0 : 0.0;
             moving += float((s >> 8) & 0xFFFF) / 65535.0;
+            if ((s & 0xFF) >= 192)
+            {
+                float lo = 1, hi = 0;
+                [unroll] for (int k = 0; k < 9; k++)
+                {
+                    float l = LumaOf(stillGridColor.Load(int3(clamp(q + int2(k % 3, k / 3) - 1, int2(0, 0), srcSize - 1), 0)).rgb);
+                    lo = min(lo, l);
+                    hi = max(hi, l);
+                }
+                if (hi - lo > 6.0 / 255.0) quiet += 1.0;
+            }
             n += 1;
         }
     }
-    stillGridOut[id.xy] = n > 0 ? float2(ui, moving) / n : float2(0, 0);
+    stillGridOut[id.xy] = n > 0 ? float4(ui, moving, quiet, 0) / n : float4(0, 0, 0, 0);
+}
+
+// 지금 화면에 상자의 UI가 있는지 볼 표본: 8x8 묶음마다 픽셀 네 개의 색(7비트씩), 무늬 있음, 고정 UI 증거 192 이상, 이어서 같았던 쌍의 수.
+// 묶음의 평균 색이 아니라 픽셀로 보는 것은, 핫바처럼 비치는 UI는 안의 배경이 바뀌면 평균이 흔들리기 때문이다.
+RWTexture2D<uint4> stillSampleOut : register(u0);
+
+[numthreads(8, 8, 1)]
+void CSStillSample(uint3 id : SV_DispatchThreadID)
+{
+    if (any(id.xy >= (uint2)gridSize)) return;
+    static const int2 offsets[4] = { int2(1, 2), int2(5, 1), int2(2, 6), int2(6, 5) };
+    uint4 result = 0;
+    [unroll] for (int i = 0; i < 4; i++)
+    {
+        int2 q = min(int2(id.xy) * 8 + offsets[i], srcSize - 1);
+        float lo = 1, hi = 0;
+        [unroll] for (int k = 0; k < 9; k++)
+        {
+            float l = LumaOf(stillGridColor.Load(int3(clamp(q + int2(k % 3, k / 3) - 1, int2(0, 0), srcSize - 1), 0)).rgb);
+            lo = min(lo, l);
+            hi = max(hi, l);
+        }
+        uint3 c = uint3(saturate(stillGridColor.Load(int3(q, 0)).rgb) * 127.0 + 0.5);
+        uint s = stillGridIn.Load(int3(q, 0));
+        result[i] = c.r | (c.g << 7) | (c.b << 14) | (hi - lo > 6.0 / 255.0 ? 1u << 21 : 0u) | ((s >> 24) >= 192 ? 1u << 22 : 0u) | ((s & 0xFF) << 23);
+    }
+    stillSampleOut[id.xy] = result;
+}
+
+// 상자 안의 고정 UI 증거를 채우거나(levelScale = 160) 지운다(0). lvlSize: 왼쪽 위, prevGridSize: 오른쪽 아래(포함하지 않음)
+[numthreads(8, 8, 1)]
+void CSStillFill(uint3 id : SV_DispatchThreadID)
+{
+    int2 p = int2(id.xy) + lvlSize;
+    if (any(p >= prevGridSize)) return;
+    uint s = stillOut[p];
+    uint ui = levelScale > 0 ? max(s >> 24, (uint)levelScale) : 0;
+    stillOut[p] = (s & 0xFFFFFF) | (ui << 24);
 }
 
 // ---------------------------------------------------------------------------

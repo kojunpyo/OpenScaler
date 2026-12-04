@@ -729,34 +729,162 @@ int RunFrameGenCiTest(ID3D11Device* device, ID3D11DeviceContext* context, const 
               "고정 UI 상자");
     }
 
-    // 4. 고정 UI 상자 합치기 규칙 ---------------------------------------------------------------
-    printf("\n[CI 시험] 고정 UI 상자 합치기\n");
+    // 4. 고정 UI 상자 좇기: 화면을 흉내 낸 격자를 넣는다 ------------------------------------------
+    printf("\n[CI 시험] 고정 UI 상자 좇기\n");
     {
-        const float aspect = 16.0f / 9.0f;
-        const StillBox a = { 0.10f, 0.80f, 0.10f, 0.10f, 1, aspect };
-        const StillBox b = { 0.20f, 0.80f, 0.10f, 0.10f, 1, aspect };
-        GameProfile p;
-        auto session = [&](const std::vector<StillBox>& found, double moving) {
-            p.BeginStillSession();
-            p.UpdateStillSession(found, moving, aspect);
+        const int gw = 160, gh = 90, S = StillTracker::kSamples;
+        // 화면 하나: 멈춘 UI들과 그 뒤의 배경. motion 0: 멈춤, 1: 배경 전체가 바뀜
+        struct Scene { std::vector<CellRect> ui; int skin; bool live; };
+        std::vector<int> count((size_t)gw * gh, 0), evidence((size_t)gw * gh, 0), content((size_t)gw * gh, 0);
+        std::vector<uint32_t> color((size_t)gw * gh * S, 0);
+        double sinceFind = 0;
+        int tick = 0;
+        auto hash = [](uint32_t a, uint32_t b) { uint32_t h = a * 2654435761u ^ (b + 0x9E3779B9u) * 2246822519u; h ^= h >> 15; return h * 3266489917u; };
+        auto play = [&](StillTracker& t, const Scene& scene, double seconds) {
+            t.SetGrid(gw, gh, 0, 0, gw * 8, gh * 8, gw * 8, gh * 8);
+            for (int step = 0; step < (int)(seconds / 0.5); step++) {
+                tick++;
+                for (int y = 0; y < gh; y++)
+                    for (int x = 0; x < gw; x++) {
+                        const size_t i = (size_t)y * gw + x;
+                        bool ui = false, edge = false;
+                        for (const CellRect& r : scene.ui)
+                            if (x >= r.x0 && x < r.x1 && y >= r.y0 && y < r.y1) {
+                                ui = true;
+                                edge |= x == r.x0 || x == r.x1 - 1 || y == r.y0 || y == r.y1 - 1;
+                            }
+                        bool changed = false;
+                        for (int k = 0; k < S; k++) {
+                            const uint32_t c = hash((uint32_t)(i * S + k), (uint32_t)(ui ? scene.skin + content[i] * 1000 : scene.live ? 100000 + tick : 5000 + scene.skin)) & StillTracker::kColorMask;
+                            changed |= color[i * S + k] != c;
+                            color[i * S + k] = c;
+                        }
+                        count[i] = changed ? 0 : std::min(count[i] + 15, 255);
+                        evidence[i] = changed ? 0 : scene.live && edge ? std::min(evidence[i] + 15, 255) : evidence[i];
+                    }
+                std::vector<uint32_t> samples((size_t)gw * gh * S);
+                for (size_t i = 0; i < samples.size(); i++)
+                    samples[i] = color[i] | StillTracker::kTextured | (evidence[i / S] >= 192 ? StillTracker::kEvidence : 0) | ((uint32_t)count[i / S] << 23);
+                t.Check(samples.data(), (size_t)gw * S, 15, 0.5);
+                if ((sinceFind += 0.5) < 5.0) continue;
+                sinceFind = 0;
+                std::vector<float> grid((size_t)gw * gh * 4);
+                for (size_t i = 0; i < count.size(); i++) {
+                    grid[i * 4] = evidence[i] >= 192 ? 1.0f : 0.0f;
+                    grid[i * 4 + 1] = scene.live ? 0.5f : 0.0f;
+                    grid[i * 4 + 2] = count[i] >= 192 ? 1.0f : 0.0f;
+                }
+                t.Find(grid.data(), (size_t)gw * 4, 5.0);
+            }
         };
-        session({ a }, 30);
-        check(p.stillBoxes.size() == 1 && p.stillBoxes[0].confidence == 1, "새 상자는 확신도 1");
-        session({ { 0.101f, 0.80f, 0.10f, 0.10f, 1, aspect } }, 30);
-        check(p.stillBoxes.size() == 1 && p.stillBoxes[0].confidence == 2, "같은 자리면 확신도 +1");
-        session({}, 5);
-        check(p.stillBoxes.size() == 1 && p.stillBoxes[0].confidence == 2, "움직인 시간 20초 미만이면 그대로");
-        session({}, 30);
-        check(p.stillBoxes.size() == 1 && p.stillBoxes[0].confidence == 1, "확인되지 않으면 -1");
-        session({}, 30);
-        check(p.stillBoxes.empty(), "확신도 0이면 지움");
+        auto activeAt = [&](const StillTracker& t, const CellRect& r) {
+            int n = 0;
+            for (const auto& item : t.Items())
+                n += item.state == StillTracker::ACTIVE && std::abs(item.cells.x0 - r.x0) <= 1 && std::abs(item.cells.x1 - r.x1) <= 1 &&
+                     std::abs(item.cells.y0 - r.y0) <= 1 && std::abs(item.cells.y1 - r.y1) <= 1;
+            return n;
+        };
+        auto activeCount = [](const StillTracker& t) { int n = 0; for (const auto& item : t.Items()) n += item.state == StillTracker::ACTIVE; return n; };
 
-        // 붙은 두 상자를 하나로 찾아도 두 상자의 확신도가 오르고 위치는 그대로다.
-        p.stillBoxes = { a, b };
-        session({ { 0.10f, 0.80f, 0.20f, 0.10f, 1, aspect } }, 30);
-        bool ok = p.stillBoxes.size() == 2;
-        for (auto& s : p.stillBoxes) ok = ok && s.confidence == 2 && std::fabs(s.w - 0.10f) < 1e-4f;
-        check(ok, "붙은 상자: 두 상자 모두 +1, 넓어지지 않음");
+        const CellRect bar = { 50, 78, 110, 90 }, panel = { 10, 20, 60, 40 };
+        const Scene game = { { bar }, 1, true }, menu = { {}, 2, false }, other = { { panel }, 3, true }, empty = { {}, 4, true };
+        StillTracker t;
+        t.Begin({});
+        play(t, game, 16);
+        check(activeCount(t) == 1 && activeAt(t, bar) == 1, "움직이는 화면에서 고정 UI를 찾아 켬");
+        check(t.Result().empty(), "움직인 시간 20초 미만이면 저장하지 않음");
+        play(t, menu, 1);
+        check(activeCount(t) == 0, "멈춘 다른 화면으로 넘어가면 1초 안에 쉼");
+        play(t, menu, 20);
+        check(activeCount(t) == 0, "멈춘 화면에 오래 있어도 켜지 않음");
+        play(t, game, 1);
+        check(activeAt(t, bar) == 1, "돌아오면 1초 안에 다시 켬");
+        play(t, game, 25);
+        play(t, other, 1);
+        check(activeCount(t) == 0, "움직이는 다른 화면에서도 쉼");
+        play(t, other, 30);
+        check(activeCount(t) == 1 && activeAt(t, panel) == 1, "다른 화면의 UI를 따로 찾음");
+        play(t, game, 1);
+        check(activeCount(t) == 1 && activeAt(t, bar) == 1, "화면마다 저마다의 상자만 켬");
+        auto saved = t.Result();
+        check(saved.size() == 2 && saved[0].confidence == 1 && saved[1].confidence == 1, "두 화면의 상자를 모두 확신도 1로 저장");
+
+        // 저장된 상자로 다음 확대를 시작한다.
+        t.Begin(saved);
+        play(t, menu, 10);
+        check(activeCount(t) == 0, "멈춘 화면에서 시작하면 저장된 상자도 쉼");
+        play(t, game, 2);
+        check(activeCount(t) == 1 && activeAt(t, bar) == 1, "저장된 상자는 게임 화면에서 2초 안에 켬");
+        play(t, game, 8);
+        check(t.Result().size() == 2 && t.Result()[0].confidence == 1, "움직인 시간 20초 미만이면 그대로");
+        play(t, game, 25);
+        saved = t.Result();
+        check(saved.size() == 1 && saved[0].confidence == 2, "확인된 상자는 +1, 확인되지 않은 상자는 지움");
+        t.Begin(saved);
+        play(t, empty, 40);
+        check(activeCount(t) == 0 && t.Result().size() == 1 && t.Result()[0].confidence == 1, "UI가 없는 화면만 보면 켜지 않고 -1");
+
+        // 다른 화면의 UI가 저장된 상자의 한쪽에만 걸치면 켜지 않는다.
+        t.Begin(saved);
+        play(t, { { { 40, 70, 62, 90 } }, 9, true }, 4);
+        check(activeCount(t) == 0, "한쪽만 겹친 다른 UI로는 켜지 않음");
+
+        // UI의 일부만 저장돼 있다가 전체를 찾으면 찾은 상자로 바꾸고, 확신도는 차지한 넓이만큼만 이어받는다.
+        const float aspect = 16.0f / 9.0f;
+        t.Begin({ { 50 / 160.0f, 78 / 90.0f, 12 / 160.0f, 12 / 90.0f, 8, aspect }, { 90 / 160.0f, 78 / 90.0f, 12 / 160.0f, 12 / 90.0f, 8, aspect } });
+        play(t, game, 40);
+        check(activeCount(t) == 1 && activeAt(t, bar) == 1 && t.Result().size() == 1 && t.Result()[0].confidence == 4, "나뉜 상자를 품은 상자 하나로 바꿈");
+        // UI 크기를 줄이면 작아진 UI를 새 상자로 찾는다.
+        const CellRect smallBar = { 65, 84, 95, 90 };
+        play(t, { { smallBar }, 7, true }, 25);
+        check(activeCount(t) == 1 && activeAt(t, smallBar) == 1, "작아진 UI는 새 상자로 바꿈");
+        // 내용이 조금씩 바뀌는 UI는 계속 켜 둔다 (체력, 점수).
+        t.Begin({});
+        play(t, game, 30);
+        bool kept = true;
+        for (int i = 0; i < 6; i++) {  // 다섯 칸 중 하나씩 다른 생김새로
+            play(t, game, 4);
+            const CellRect part = { 50 + i * 10, 78, 60 + i * 10, 90 };
+            for (int y = part.y0; y < part.y1; y++)
+                for (int x = part.x0; x < part.x1; x++) content[(size_t)y * gw + x]++;
+            kept &= activeAt(t, bar) == 1;
+        }
+        check(kept, "내용이 일부만 바뀌면 그대로 켜 둠");
+    }
+
+    // 묶음 격자를 상자로 묶기 (GPU 필요 없음)
+    printf("\n[CI 시험] 고정 UI 묶음을 상자로\n");
+    {
+        const int gw = 160, gh = 90;
+        std::vector<uint8_t> mark((size_t)gw * gh), strong((size_t)gw * gh);
+        auto fill = [&](std::vector<uint8_t>& v, int x0, int y0, int x1, int y1) {
+            for (int y = y0; y < y1; y++)
+                for (int x = x0; x < x1; x++) v[(size_t)y * gw + x] = 1;
+        };
+        auto reset = [&] { std::fill(mark.begin(), mark.end(), (uint8_t)0); std::fill(strong.begin(), strong.end(), (uint8_t)0); };
+        // 핫바: 칸 테두리만 고정이고 안은 비친다. 증거는 한쪽 끝에만 있다.
+        for (int i = 0; i < 9; i++) {
+            fill(mark, 40 + i * 8, 80, 49 + i * 8, 89);
+            for (int y = 81; y < 88; y++)
+                for (int x = 41 + i * 8; x < 48 + i * 8; x++) mark[(size_t)y * gw + x] = 0;
+        }
+        fill(strong, 40, 80, 41, 89);
+        auto rects = GroupStillCells(mark, strong, gw, gh);
+        check(rects.size() == 1 && rects[0].x0 == 40 && rects[0].x1 == 113 && rects[0].y0 == 80 && rects[0].y1 >= 89, "칸이 비치는 핫바는 상자 하나");
+        // 건반 틀: 두 기둥과 아래 판. 상자가 레인을 덮지 않아야 한다.
+        reset();
+        fill(mark, 2, 0, 6, 70);
+        fill(mark, 48, 0, 52, 70);
+        fill(mark, 2, 68, 52, 90);
+        fill(strong, 5, 10, 6, 60);
+        rects = GroupStillCells(mark, strong, gw, gh);
+        bool lane = false;
+        for (auto& r : rects) lane |= r.x0 < 40 && r.x1 > 15 && r.y0 < 60;
+        check(rects.size() == 3 && !lane, "건반 틀은 두 기둥과 판으로 나뉘고 레인을 덮지 않음");
+        // 증거가 하나도 없는 덩어리(멈춘 배경)는 상자가 아니다.
+        reset();
+        fill(mark, 60, 20, 80, 30);
+        check(GroupStillCells(mark, strong, gw, gh).empty(), "증거가 없는 덩어리는 버림");
     }
 
     // 5. RIFE 입력 높이 규칙 -----------------------------------------------------------------
@@ -1644,7 +1772,8 @@ int RunFrameGenSeqTest(ID3D11Device* device, ID3D11DeviceContext* context, const
     }
     const int cutPairs = (int)frames.size() - 1;
 
-    int pair = 0, sinceGrid = 0;
+    int pair = 0, sinceGrid = 0, sinceCheck = 0;
+    const int checkEvery = std::max(1, (int)std::lround(kStillCheckPeriod / pairGap));
     const int loops = std::max(1, opt.loops);
     const int pairsPerLoop = ((int)frames.size() - 1 - step) / step + 1;
     for (int loop = 0; loop < loops; loop++)
@@ -1658,8 +1787,12 @@ int RunFrameGenSeqTest(ID3D11Device* device, ID3D11DeviceContext* context, const
         // 실제 프로그램처럼 이 쌍으로 고정 픽셀 기록을 먼저 갱신하고 합성한다.
         fg.SetFeatures(FG_FEATURE_ALL);
         fg.TestUpdateStill(0, 1);
+        if (++sinceCheck >= checkEvery) {
+            fg.TestStill(false, sinceCheck, sinceCheck * pairGap);
+            sinceCheck = 0;
+        }
         if (++sinceGrid >= opt.gridEvery) {
-            fg.TestStillGrid(sinceGrid * pairGap);
+            fg.TestStill(true, 0, sinceGrid * pairGap);
             sinceGrid = 0;
         }
         std::vector<uint8_t> mask(A.size());
@@ -1746,7 +1879,14 @@ int RunFrameGenSeqTest(ID3D11Device* device, ID3D11DeviceContext* context, const
             SaveBmp(outDir + name, vis, w, h);
         }
     }
-    if (sinceGrid > 0) fg.TestStillGrid(sinceGrid * pairGap);
+    if (sinceGrid > 0) fg.TestStill(true, 0, sinceGrid * pairGap);
+    {
+        // 상자를 묶는 데 쓴 격자 (묶음마다 2: 고정 UI 증거, 1: UI 안쪽, 한 줄이 격자 한 줄)
+        const auto& marks = profile.still.Marks();
+        const size_t gw = (size_t)profile.still.GridW();
+        std::ofstream gridCsv(outDir + L"\\fg_still_grid.csv");
+        for (size_t i = 0; i < marks.size(); i++) gridCsv << (marks[i] & 1 ? 2 : marks[i] ? 1 : 0) << ((i + 1) % gw ? "," : "\n");
+    }
 
     printf("\n%-6s %-8s %5s %8s %8s %8s %8s %8s", "조합", "구간", "쌍", "전체dB", "고정dB", "깨짐%", "추정ms", "합성ms");
     for (auto& b : opt.boxes) printf(" %10s", b.name.c_str());
@@ -1764,9 +1904,11 @@ int RunFrameGenSeqTest(ID3D11Device* device, ID3D11DeviceContext* context, const
         }
     printf("\n장면 전환 점수: 기준 0.45를 넘은 쌍 %d개 / %d쌍, 가장 높은 점수 %.3f (믿을 수 없는 칸 %.3f, 밝기 분포 차이 %.3f, 상관 r %.3f)",
            cutOver, cutPairs, cutMax[0], cutMax[1], cutMax[2], cutMax[3]);
-    const auto found = fg.FoundStillBoxes();
-    printf("\n화면이 움직인 시간 %.1f초 / 넣은 시간 %.1f초 (상자를 합치는 기준 %.0f초)\n", fg.StillMovingSeconds(), pair * pairGap, kStillBoxMinMoving);
-    printf("이번에 찾은 고정 UI 상자 %zu개\n", found.size());
+    std::vector<StillBox> found;
+    for (const auto& item : profile.still.Items())
+        if (item.state == StillTracker::ACTIVE) found.push_back(item.box);
+    printf("\n화면이 움직인 시간 %.1f초 / 넣은 시간 %.1f초 (상자를 합치는 기준 %.0f초)\n", profile.still.MovingSeconds(), pair * pairGap, kStillBoxMinMoving);
+    printf("끝날 때 켜진 고정 UI 상자 %zu개\n", found.size());
     for (const StillBox& b : found)
         printf("  x %.3f y %.3f 너비 %.3f 높이 %.3f (픽셀 %d,%d %dx%d)\n", b.x, b.y, b.w, b.h, (int)std::lround(b.x * w), (int)std::lround(b.y * h),
                (int)std::lround(b.w * w), (int)std::lround(b.h * h));
@@ -1884,5 +2026,116 @@ int RunFrameGenLearnTest(ID3D11Device* device, ID3D11DeviceContext* context, con
     if (!fg.Stats().rifeEvals) printf("RIFE 채점이 한 번도 되지 않았습니다 (rife 폴더를 확인하세요: %s)\n", fg.TestRifeError().c_str());
     fg.SetProfile(nullptr);
     if (!profilePath.empty()) profile.SaveTo(profilePath);
+    return 0;
+}
+
+// 화면 전환 시험: 녹화 두 개를 다른 화면으로 보고 번갈아 넣으며 고정 UI 상자가 언제 켜지고 쉬는지 낸다.
+// 녹화는 앞뒤로 오가며 이어 붙여 갑자기 튀지 않게 한다.
+int RunFrameGenBoxTest(ID3D11Device* device, ID3D11DeviceContext* context, const std::wstring& dumpA, const std::wstring& dumpB,
+                       const std::wstring& profilePath)
+{
+    std::vector<std::vector<uint32_t>> frames[2];
+    int w = 0, h = 0;
+    for (int d = 0; d < 2; d++) {
+        const std::wstring dir = d ? dumpB : dumpA;
+        WIN32_FIND_DATAW fd;
+        HANDLE find = FindFirstFileW((dir + L"\\frame_*_real.bmp").c_str(), &fd);
+        std::vector<std::wstring> names;
+        if (find != INVALID_HANDLE_VALUE) {
+            do names.push_back(fd.cFileName);
+            while (FindNextFileW(find, &fd));
+            FindClose(find);
+        }
+        std::sort(names.begin(), names.end());
+        for (size_t i = 0; i < names.size(); i += 2) {  // 60fps 녹화를 30fps로
+            std::vector<uint32_t> rgba;
+            int fw, fh;
+            if (!LoadBmp(dir + L"\\" + names[i], rgba, fw, fh)) continue;
+            if (!w) {
+                w = fw;
+                h = fh;
+            }
+            if (fw != w || fh != h) {
+                std::vector<uint32_t> scaled((size_t)w * h);
+                for (int y = 0; y < h; y++)
+                    for (int x = 0; x < w; x++) scaled[(size_t)y * w + x] = rgba[(size_t)(y * fh / h) * fw + x * fw / w];
+                rgba = std::move(scaled);
+            }
+            frames[d].push_back(std::move(rgba));
+        }
+        if (frames[d].size() < 8) {
+            printf("프레임이 부족합니다\n");
+            return 1;
+        }
+    }
+    FrameGen fg(device, context);
+    GameProfile profile;
+    if (!profilePath.empty()) profile.Load(profilePath);
+    fg.TestLoadFrame(0, frames[0][0].data(), w, h);
+    fg.SetProfile(&profile);
+    fg.TestClearStill();
+    const double gap = 1.0 / 30;
+    double time = 0;
+    int pairs = 0, index = 0;
+    std::vector<uint32_t> last = frames[0][0];
+    std::string shown;
+    auto report = [&] {
+        std::string now;
+        for (const auto& item : profile.still.Items()) {
+            if (item.state != StillTracker::ACTIVE) continue;
+            char text[96];
+            snprintf(text, sizeof(text), " [%d,%d %dx%d 확신도 %.0f]", (int)std::lround(item.box.x * w), (int)std::lround(item.box.y * h),
+                     (int)std::lround(item.box.w * w), (int)std::lround(item.box.h * h), item.base.confidence);
+            now += text;
+        }
+        if (now != shown) printf("  %6.1f초  켜짐:%s\n", time, now.empty() ? " 없음" : now.c_str());
+        shown = now;
+    };
+    auto push = [&](const std::vector<uint32_t>& next) {
+        fg.TestLoadFrame(0, last.data(), w, h);
+        fg.TestLoadFrame(1, next.data(), w, h);
+        fg.TestUpdateStill(0, 1);
+        last = next;
+        time += gap;
+        if (++pairs % 15 == 0) {
+            fg.TestStill(false, 15, 15 * gap);
+            report();
+        }
+        if (pairs % 150 == 0) {
+            fg.TestStill(true, 0, 150 * gap);
+            report();
+        }
+    };
+    auto play = [&](const char* name, int d, double seconds) {
+        printf("%.1f초: %s %.0f초\n", time, name, seconds);
+        const int n = (int)frames[d].size(), period = 2 * (n - 1);
+        for (int i = 0; i < (int)(seconds / gap); i++) {
+            const int k = index++ % period;
+            push(frames[d][k < n ? k : period - k]);
+        }
+    };
+    auto still = [&](const char* name, double brightness, double seconds) {  // 지금 화면을 어둡게 한 채 멈춘다
+        printf("%.1f초: %s %.0f초\n", time, name, seconds);
+        std::vector<uint32_t> dark = last;
+        for (uint32_t& p : dark) {
+            uint32_t q = p & 0xFF000000u;
+            for (int c = 0; c < 24; c += 8) q |= (uint32_t)(((p >> c) & 255) * brightness) << c;
+            p = q;
+        }
+        for (int i = 0; i < (int)(seconds / gap); i++) push(dark);
+    };
+    play("화면 A", 0, 45);
+    still("A를 어둡게 멈춤 (메뉴)", 0.4, 10);
+    play("화면 A", 0, 5);
+    play("화면 B", 1, 45);
+    still("검은 화면", 0, 5);
+    play("화면 A", 0, 5);
+    play("화면 B", 1, 5);
+    printf("화면이 움직인 시간 %.1f초, 저장할 상자:\n", profile.still.MovingSeconds());
+    for (const StillBox& b : profile.still.Result())
+        printf("  %d,%d %dx%d 확신도 %.0f\n", (int)std::lround(b.x * w), (int)std::lround(b.y * h), (int)std::lround(b.w * w), (int)std::lround(b.h * h), b.confidence);
+    profile.stillBoxes = profile.still.Result();
+    if (!profilePath.empty()) profile.SaveTo(profilePath);
+    fflush(stdout);
     return 0;
 }

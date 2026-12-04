@@ -177,10 +177,9 @@ public:
     void TestUpdateStill(int a, int b);
     void TestClearStill() { ClearStill(); }
     std::vector<uint32_t> TestReadStill() { UINT w, h; return TestReadSrv(m_still.srv.get(), w, h); }  // 픽셀마다 이어서 같았던 수 | 둘레 움직임 비율 << 8 | 고정 UI 증거 << 24
-    // 고정 UI 상자: 지금 고정 픽셀 기록을 기다려서 읽고 상자로 묶어 프로필에 합친다. elapsed: 지난 호출 뒤 흐른 시간(초)
-    std::vector<StillBox> TestStillGrid(double elapsed);
-    std::vector<StillBox> FoundStillBoxes() const { return m_stillFound; }  // 이번 확대에서 찾은 상자
-    double StillMovingSeconds() const { return m_stillMoving; }             // 이번 확대에서 화면이 움직인 시간 (상자를 합치는 기준)
+    // 고정 UI 상자: 지금 고정 픽셀 기록을 기다려서 읽는다. find: 상자를 찾아 프로필에 합친다 (실제는 5초마다), 아니면 지금 화면에 있는지 본다 (0.5초마다).
+    // pairs, elapsed: 지난 호출 뒤 넣은 쌍의 수와 흐른 시간(초)
+    void TestStill(bool find, int pairs, double elapsed);
     // 슬롯 a, b 사이 움직임에서 믿을 수 없는 칸의 비율 (장면 전환 판단에 쓰는 값)
     float TestCutScore(int a, int b, const FgParams& params);
     // 장면 전환 점수와 그 재료: 점수, 믿을 수 없는 칸 비율, 밝기 분포 차이, 칸 평균 밝기의 상관 r
@@ -233,9 +232,9 @@ private:
 
     struct Pending {
         com_ptr<ID3D11Texture2D> staging;
-        int kind = 0;      // 0: 채점, 1: 움직임 표본, 2: 고정 UI 격자, 3: RIFE 채점
+        int kind = 0;      // 0: 채점, 1: 움직임 표본, 2: 고정 UI 격자, 3: RIFE 채점, 4: 고정 UI 표본
         int evalGroup = 0;
-        int evalIndex = 0;  // 0: 현재 값, 1: 후보, 2: 블렌딩
+        int evalIndex = 0;  // 0: 현재 값, 1: 후보, 2: 블렌딩 (고정 UI 표본은 쌍의 수)
         UINT w = 0, h = 0;
         double interval = 0;
     };
@@ -294,8 +293,11 @@ private:
     void UpdateStill(const Frame& a, const Frame& b, const FlowSet& set);  // 이웃한 게임 프레임 쌍과 그 움직임으로 고정 픽셀 기록을 갱신한다
     void ClearStill();
     void SeedStill();  // 저장된 고정 UI 상자 안을 처음부터 지키도록 고정 UI 증거를 채운다
-    void QueueStillGrid(double elapsed);
-    void ProcessStillGrid(const float* data, UINT w, UINT h, UINT rowPitchFloats, double elapsed);  // 상자로 묶어 프로필에 합친다
+    StillTracker* Tracker();  // 지금 프로필의 상자 추적기 (격자 크기를 맞춰서). 없으면 nullptr
+    void FillStill(const StillBox& box, bool on);  // 상자 안의 고정 UI 증거를 채우거나 지운다
+    void QueueStill(bool find, int pairs, double elapsed);
+    void ProcessStill(const Pending& p, const D3D11_MAPPED_SUBRESOURCE& mapped);
+    void CheckStill(double now);  // 새 프레임이 있었으면 0.5초마다 상자의 UI가 지금 화면에 있는지 본다
     void QueueCutCheck(const Frame& a, const Frame& b, const FlowSet& set, long long seq);  // 지금 쌍의 움직임에서 장면 전환 여부를 읽어 올 준비를 한다
     void PollCutChecks(bool block);
     float CutScore(const Frame& a, const Frame& b, const FlowSet& set);  // 기다려서 바로 읽는다
@@ -366,7 +368,7 @@ private:
     com_ptr<ID3D11Device> m_device;
     com_ptr<ID3D11DeviceContext> m_ctx;
     com_ptr<ID3D11ComputeShader> m_csLuma, m_csDown, m_csMatch, m_csConsist, m_csProject, m_csFill, m_csCompose, m_csBlend,
-        m_csVisualize, m_csMse, m_csResize, m_csRifeCompose, m_csPaste, m_csStill, m_csCutStats, m_csStillGrid;
+        m_csVisualize, m_csMse, m_csResize, m_csRifeCompose, m_csPaste, m_csStill, m_csCutStats, m_csStillGrid, m_csStillSample, m_csStillFill;
     com_ptr<ID3D11Buffer> m_cb;
     com_ptr<ID3D11SamplerState> m_sampler;
 
@@ -390,13 +392,15 @@ private:
     Target m_mse;
     Target m_duplicateMse;
     Target m_still;      // 픽셀마다 x: 앞뒤 게임 프레임이 이어서 같았던 쌍의 수, y: 둘레가 움직인 비율
-    Target m_stillGrid;  // 고정 UI 격자 (8x8 픽셀 묶음마다 증거 비율, 둘레 움직임)
+    Target m_stillGrid;  // 고정 UI 격자 (8x8 픽셀 묶음마다 증거 비율, 둘레 움직임, 오래 같았던 무늬 비율)
+    winrt::com_ptr<ID3D11ShaderResourceView> m_stillColor;  // 마지막으로 고정 픽셀 기록을 갱신한 게임 프레임
     bool m_stillSeedPending = false;  // 다음 고정 픽셀 갱신 전에 저장된 상자로 채운다
-    std::vector<float> m_stillUnion;  // 이번 확대에서 묶음마다 본 증거 비율의 최댓값 (UI가 잠깐 바뀌어 증거가 지워져도 남게)
-    UINT m_stillUnionW = 0, m_stillUnionH = 0;
-    double m_stillMoving = 0;         // 이번 확대에서 화면이 움직인 시간 (초, 움직인 비율을 곱해 쌓음)
+    Target m_stillSample;  // 묶음마다 픽셀 네 개의 색과 이어서 같았던 수
+    int m_stillPairs = 0;      // 마지막 확인 뒤 기록을 갱신한 쌍의 수
+    bool m_stillDirty = false;  // 마지막 확인 뒤 새 게임 프레임이 있었다
+    double m_lastStillCheck = -1;
     double m_lastStillGrid = -1;
-    std::vector<StillBox> m_stillFound;
+
     Target m_cutStats;   // 장면 전환 판단 값 (1x1)
     struct CutCheck {
         com_ptr<ID3D11Texture2D> staging;

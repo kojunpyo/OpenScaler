@@ -139,6 +139,8 @@ FrameGen::FrameGen(ID3D11Device* device, ID3D11DeviceContext* context)
     m_csPaste = CreateCs("CSPaste");
     m_csStill = CreateCs("CSStill");
     m_csStillGrid = CreateCs("CSStillGrid");
+    m_csStillSample = CreateCs("CSStillSample");
+    m_csStillFill = CreateCs("CSStillFill");
     m_csCutStats = CreateCs("CSCutStats");
 
     D3D11_BUFFER_DESC bd = {};
@@ -294,10 +296,9 @@ void FrameGen::EnsureFrames(UINT fullW, UINT fullH, UINT rx, UINT ry, UINT rw, U
     m_mse = MakeTarget((w + 7) / 8, (h + 7) / 8, DXGI_FORMAT_R32_FLOAT, true);
     m_duplicateMse = MakeTarget((m_lvlW[kDuplicateLevel] + 7) / 8, (m_lvlH[kDuplicateLevel] + 7) / 8, DXGI_FORMAT_R32_FLOAT, true);
     m_still = MakeTarget(w, h, DXGI_FORMAT_R32_UINT, true);
-    m_stillGrid = MakeTarget((w + 7) / 8, (h + 7) / 8, DXGI_FORMAT_R32G32_FLOAT, true);
-    m_stillUnion.assign((size_t)((w + 7) / 8) * ((h + 7) / 8), 0.0f);
-    m_stillUnionW = (w + 7) / 8;
-    m_stillUnionH = (h + 7) / 8;
+    m_stillGrid = MakeTarget((w + 7) / 8, (h + 7) / 8, DXGI_FORMAT_R32G32B32A32_FLOAT, true);
+    m_stillSample = MakeTarget((w + 7) / 8, (h + 7) / 8, DXGI_FORMAT_R32G32B32A32_UINT, true);
+    m_stillColor = nullptr;
     m_cutStats = MakeTarget(1, 1, DXGI_FORMAT_R32G32B32A32_FLOAT, true);
     ClearStill();
     m_stagingPool.clear();
@@ -465,142 +466,105 @@ void FrameGen::Synthesize(const Frame& a, const Frame& b, const FlowSet& set, fl
 
 void FrameGen::SetProfile(GameProfile* profile)
 {
-    if (profile && !profile->stillSessionBegun) {
+    if (profile && !profile->still.Begun()) {
         // 확대를 새로 시작했다: 이번 확대에서 찾는 상자는 처음부터 모은다.
-        profile->BeginStillSession();
-        std::fill(m_stillUnion.begin(), m_stillUnion.end(), 0.0f);
-        m_stillMoving = 0;
+        profile->still.Begin(profile->stillBoxes);
         m_lastStillGrid = -1;
-        m_stillFound.clear();
     }
     if (profile != m_profile) m_stillSeedPending = true;
     m_profile = profile;
 }
 
-void FrameGen::SeedStill()
+StillTracker* FrameGen::Tracker()
 {
-    if (!m_still.tex || !m_profile || !(m_features & FG_FEATURE_UIBOX) || m_profile->stillBase.empty()) return;
-    const float aspect = m_fullH ? (float)m_fullW / (float)m_fullH : 0;
-    std::vector<uint32_t> init((size_t)m_w * m_h, 0);
-    bool any = false;
-    for (const StillBox& b : m_profile->stillBase) {
-        // 화면 비율이 다르면 UI 위치가 달라졌을 수 있으므로 미리 채우지 않는다 (확대하면서 다시 확인한다).
-        if (b.confidence < 1.0f || std::abs(b.aspect - aspect) > 0.02f * aspect) continue;
-        const int x0 = std::max(0, (int)std::floor(b.x * m_fullW) - (int)m_regionX);
-        const int y0 = std::max(0, (int)std::floor(b.y * m_fullH) - (int)m_regionY);
-        const int x1 = std::min((int)m_w, (int)std::ceil((b.x + b.w) * m_fullW) - (int)m_regionX);
-        const int y1 = std::min((int)m_h, (int)std::ceil((b.y + b.h) * m_fullH) - (int)m_regionY);
-        for (int y = y0; y < y1; y++)
-            for (int x = x0; x < x1; x++) init[(size_t)y * m_w + x] = 160u << 24;
-        any |= x1 > x0 && y1 > y0;
-    }
-    if (any) m_ctx->UpdateSubresource(m_still.tex.get(), 0, nullptr, init.data(), m_w * sizeof(uint32_t), 0);
+    if (!m_profile || !m_still.uav || !m_fullW || !m_fullH) return nullptr;
+    StillTracker& t = m_profile->still;
+    t.SetGrid((int)(m_w + 7) / 8, (int)(m_h + 7) / 8, (int)m_regionX, (int)m_regionY, (int)m_w, (int)m_h, (int)m_fullW, (int)m_fullH);
+    return &t;
 }
 
-void FrameGen::QueueStillGrid(double elapsed)
+void FrameGen::FillStill(const StillBox& b, bool on)
 {
-    if (!m_stillGrid.uav) return;
+    const int x0 = std::max(0, (int)std::floor(b.x * m_fullW) - (int)m_regionX);
+    const int y0 = std::max(0, (int)std::floor(b.y * m_fullH) - (int)m_regionY);
+    const int x1 = std::min((int)m_w, (int)std::ceil((b.x + b.w) * m_fullW) - (int)m_regionX);
+    const int y1 = std::min((int)m_h, (int)std::ceil((b.y + b.h) * m_fullH) - (int)m_regionY);
+    if (x1 <= x0 || y1 <= y0) return;
     Cb cb = BaseCb(nullptr);
-    cb.gridSize[0] = (int)m_stillUnionW;
-    cb.gridSize[1] = (int)m_stillUnionH;
-    Run(m_csStillGrid.get(), { m_still.srv.get() }, m_stillGrid.uav.get(), cb, (m_stillUnionW + 7) / 8, (m_stillUnionH + 7) / 8);
+    cb.lvlSize[0] = x0;
+    cb.lvlSize[1] = y0;
+    cb.prevGridSize[0] = x1;
+    cb.prevGridSize[1] = y1;
+    cb.levelScale = on ? 160 : 0;
+    Run(m_csStillFill.get(), {}, m_still.uav.get(), cb, (UINT)(x1 - x0 + 7) / 8, (UINT)(y1 - y0 + 7) / 8);
+}
+
+void FrameGen::SeedStill()
+{
+    if (!(m_features & FG_FEATURE_UIBOX)) return;
+    StillTracker* tracker = Tracker();
+    if (!tracker) return;
+    // 화면 비율이 다르면 UI 위치가 달라졌을 수 있으므로 미리 채우지 않는다 (확대하면서 다시 확인한다).
+    const float aspect = (float)m_fullW / (float)m_fullH;
+    for (const auto& item : tracker->Items())
+        if (item.state != StillTracker::AWAY && StillBoxFits(item.box, aspect)) FillStill(item.box, true);
+}
+
+void FrameGen::QueueStill(bool find, int pairs, double elapsed)
+{
+    if (!Tracker() || !m_stillColor) return;
+    const UINT gw = (m_w + 7) / 8, gh = (m_h + 7) / 8;
+    Cb cb = BaseCb(nullptr);
+    cb.gridSize[0] = (int)gw;
+    cb.gridSize[1] = (int)gh;
+    const Target& out = find ? m_stillGrid : m_stillSample;
+    Run(find ? m_csStillGrid.get() : m_csStillSample.get(), { m_still.srv.get(), m_stillColor.get() }, out.uav.get(), cb, (gw + 7) / 8, (gh + 7) / 8);
     Pending p;
-    p.staging = GetStaging(m_stillUnionW, m_stillUnionH, DXGI_FORMAT_R32G32_FLOAT);
-    m_ctx->CopyResource(p.staging.get(), m_stillGrid.tex.get());
-    p.kind = 2;
-    p.w = m_stillUnionW;
-    p.h = m_stillUnionH;
+    p.staging = GetStaging(gw, gh, find ? DXGI_FORMAT_R32G32B32A32_FLOAT : DXGI_FORMAT_R32G32B32A32_UINT);
+    m_ctx->CopyResource(p.staging.get(), out.tex.get());
+    p.kind = find ? 2 : 4;
+    p.w = gw;
+    p.h = gh;
     p.interval = elapsed;
+    p.evalIndex = pairs;
     m_pending.push_back(std::move(p));
 }
 
-void FrameGen::ProcessStillGrid(const float* data, UINT w, UINT h, UINT rowPitchFloats, double elapsed)
+void FrameGen::ProcessStill(const Pending& p, const D3D11_MAPPED_SUBRESOURCE& mapped)
 {
-    if (w != m_stillUnionW || h != m_stillUnionH || !m_fullW || !m_fullH) return;
-    double moving = 0;
-    for (UINT y = 0; y < h; y++)
-        for (UINT x = 0; x < w; x++) {
-            const float* v = data + (size_t)y * rowPitchFloats + x * 2;
-            float& u = m_stillUnion[(size_t)y * w + x];
-            u = std::max(u, v[0]);
-            moving += v[1];
-        }
-    // 화면의 10% 넘게 움직였으면 움직인 시간으로 센다 (리듬게임은 레인만 움직여 평균이 낮다).
-    m_stillMoving += std::min(1.0, moving / ((double)w * h) * 10.0) * elapsed;
-
-    // 증거가 있는 묶음을 한 칸씩 넓혀 이어진 덩어리로 묶는다 (하트 열처럼 사이가 조금 뜬 UI는 상자 하나로).
-    std::vector<uint8_t> mark((size_t)w * h), grown((size_t)w * h);
-    for (size_t i = 0; i < mark.size(); i++) mark[i] = m_stillUnion[i] >= 0.25f;
-    for (UINT y = 0; y < h; y++)
-        for (UINT x = 0; x < w; x++) {
-            bool g = false;
-            for (int dy = -1; dy <= 1 && !g; dy++)
-                for (int dx = -1; dx <= 1 && !g; dx++) {
-                    const int qx = (int)x + dx, qy = (int)y + dy;
-                    g = qx >= 0 && qy >= 0 && qx < (int)w && qy < (int)h && mark[(size_t)qy * w + qx];
-                }
-            grown[(size_t)y * w + x] = g;
-        }
-    std::vector<int> label((size_t)w * h, -1);
-    std::vector<StillBox> found;
-    std::vector<int> stack;
-    for (UINT start = 0; start < w * h; start++) {
-        if (!grown[start] || label[start] >= 0) continue;
-        int x0 = (int)w, y0 = (int)h, x1 = -1, y1 = -1, cells = 0;
-        stack.assign(1, (int)start);
-        label[start] = 1;
-        while (!stack.empty()) {
-            const int i = stack.back();
-            stack.pop_back();
-            const int x = i % (int)w, y = i / (int)w;
-            if (mark[i]) {
-                x0 = std::min(x0, x);
-                y0 = std::min(y0, y);
-                x1 = std::max(x1, x);
-                y1 = std::max(y1, y);
-                cells++;
-            }
-            for (int dy = -1; dy <= 1; dy++)
-                for (int dx = -1; dx <= 1; dx++) {
-                    const int qx = x + dx, qy = y + dy;
-                    if (qx < 0 || qy < 0 || qx >= (int)w || qy >= (int)h) continue;
-                    const int q = qy * (int)w + qx;
-                    if (grown[q] && label[q] < 0) {
-                        label[q] = 1;
-                        stack.push_back(q);
-                    }
-                }
-        }
-        // 너무 작은 덩어리는 우연히 같았던 곳으로, 화면의 15%를 넘는 덩어리는 UI가 아니라 단색 배경(하늘 등)으로 본다.
-        const int area = (x1 - x0 + 1) * (y1 - y0 + 1);
-        if (cells < 3 || area > 0.15 * w * h) continue;
-        StillBox b;
-        const float px0 = (float)(m_regionX + x0 * 8), py0 = (float)(m_regionY + y0 * 8);
-        const float px1 = (float)(m_regionX + std::min((UINT)(x1 + 1) * 8, m_w)), py1 = (float)(m_regionY + std::min((UINT)(y1 + 1) * 8, m_h));
-        b.x = px0 / m_fullW;
-        b.y = py0 / m_fullH;
-        b.w = (px1 - px0) / m_fullW;
-        b.h = (py1 - py0) / m_fullH;
-        found.push_back(b);
+    StillTracker* tracker = Tracker();
+    if (!tracker || p.w != (m_w + 7) / 8 || p.h != (m_h + 7) / 8) return;
+    if (p.kind == 4) {
+        tracker->Check(static_cast<const uint32_t*>(mapped.pData), mapped.RowPitch / sizeof(uint32_t), p.evalIndex, p.interval);
+    } else {
+        tracker->Find(static_cast<const float*>(mapped.pData), mapped.RowPitch / sizeof(float), p.interval);
+        m_profile->stillBoxes = tracker->Result();
     }
-    m_stillFound = found;
-    if (m_profile) m_profile->UpdateStillSession(found, m_stillMoving, (float)m_fullW / (float)m_fullH);
+    for (const auto& change : tracker->TakeChanges()) FillStill(change.box, change.on);
 }
 
-std::vector<StillBox> FrameGen::TestStillGrid(double elapsed)
+void FrameGen::CheckStill(double now)
 {
-    QueueStillGrid(elapsed);
+    if (!m_stillDirty || !(m_features & FG_FEATURE_UIBOX) || !m_profile) return;
+    if (m_lastStillCheck >= 0 && now - m_lastStillCheck < kStillCheckPeriod) return;
+    QueueStill(false, m_stillPairs, m_lastStillCheck < 0 ? kStillCheckPeriod : std::min(now - m_lastStillCheck, 10.0));
+    m_stillDirty = false;
+    m_stillPairs = 0;
+    m_lastStillCheck = now;
+}
+
+void FrameGen::TestStill(bool find, int pairs, double elapsed)
+{
+    QueueStill(find, pairs, elapsed);
     while (!m_pending.empty()) {
         Pending& p = m_pending.front();
         D3D11_MAPPED_SUBRESOURCE mapped;
         check_hresult(m_ctx->Map(p.staging.get(), 0, D3D11_MAP_READ, 0, &mapped));
-        if (p.kind == 2)
-            ProcessStillGrid(static_cast<const float*>(mapped.pData), p.w, p.h, (UINT)(mapped.RowPitch / sizeof(float)), p.interval);
+        if (p.kind == 2 || p.kind == 4) ProcessStill(p, mapped);
         m_ctx->Unmap(p.staging.get(), 0);
         RecycleStaging(std::move(p.staging));
         m_pending.pop_front();
     }
-    return m_stillFound;
 }
 
 void FrameGen::UpdateStill(const Frame& a, const Frame& b, const FlowSet& set)
@@ -611,6 +575,8 @@ void FrameGen::UpdateStill(const Frame& a, const Frame& b, const FlowSet& set)
         SeedStill();
     }
     Cb cb = BaseCb(&set);
+    m_stillColor = b.colorSrv;
+    m_stillPairs++;
     Run(m_csStill.get(), { a.colorSrv.get(), b.colorSrv.get(), set.flow[0].srv.get() }, m_still.uav.get(), cb, (m_w + 7) / 8, (m_h + 7) / 8);
 }
 
@@ -620,6 +586,9 @@ void FrameGen::ClearStill()
     const UINT zero[4] = {};
     m_ctx->ClearUnorderedAccessViewUint(m_still.uav.get(), zero);
     m_stillSeedPending = true;
+    m_stillPairs = 0;
+    m_stillDirty = false;
+    m_lastStillCheck = -1;
 }
 
 void FrameGen::RunCutStats(const Frame& a, const Frame& b, const FlowSet& set)
@@ -904,8 +873,8 @@ void FrameGen::PollReadbacks()
                 m_rifeEval.rifeDb = PsnrFromMse((float)(sum / ((size_t)p.w * p.h)));
                 FinishRifeEval();
             }
-        } else if (p.kind == 2) {
-            ProcessStillGrid(static_cast<const float*>(mapped.pData), p.w, p.h, (UINT)(mapped.RowPitch / sizeof(float)), p.interval);
+        } else if (p.kind == 2 || p.kind == 4) {
+            ProcessStill(p, mapped);
         } else if (m_profile) {
             m_profile->AddFlowSample(static_cast<const float*>(mapped.pData), (int)p.w, (int)p.h,
                                      (int)(mapped.RowPitch / sizeof(float)), p.interval);
@@ -1291,7 +1260,7 @@ void FrameGen::AcceptIncoming(double time, const FgOptions& options)
             if ((m_features & FG_FEATURE_UIBOX) && options.learn && m_profile) {
                 if (m_lastStillGrid < 0) m_lastStillGrid = time;
                 else if (time - m_lastStillGrid >= 5.0) {
-                    QueueStillGrid(std::min(time - m_lastStillGrid, 10.0));
+                    QueueStill(true, 0, std::min(time - m_lastStillGrid, 10.0));
                     m_lastStillGrid = time;
                 }
             }
@@ -1312,6 +1281,11 @@ void FrameGen::AcceptIncoming(double time, const FgOptions& options)
         }
     } else {
         m_liveFlow = nullptr;
+    }
+    // 오래 멈췄다가 바뀐 화면처럼 쌍이 되지 않은 프레임도 상자의 UI가 있는지는 본다.
+    if (m_stillColor) {
+        m_stillColor = f.colorSrv;
+        m_stillDirty = true;
     }
     TimerEnd(m_timerEstimate);
     m_stats.estimateMs = m_timerEstimate.ms;
@@ -1679,6 +1653,7 @@ ID3D11ShaderResourceView* FrameGen::RenderRegion(double now, const FgOptions& op
         m_acceptedThisRender = false;
     }
     PollReadbacks();
+    CheckStill(now);
     PollCutChecks(false);
     TimerPoll(m_timerEstimate);
     m_stats.estimateMs = m_timerEstimate.ms;

@@ -32,6 +32,7 @@ struct Settings {
     int fgPreset = FG_PRESET_AUTO;   // 화면 지도: 자동이면 채점에서 더 좋을 때만 쓴다
     bool fgLearn = true;             // 게임별 학습
     bool fgVisualize = false;        // 움직임을 색으로 표시 (발표용, 저장하지 않는다)
+    bool fgShowStill = false;        // 고정 UI 상자를 테두리로 표시 (저장하지 않는다)
 
     int slowMoTargetFps = 0;         // 슬로모션 테스트에서 가정하는 출력 fps. 0이면 모니터 주사율 (SlowMoFps)
     int slowMoSeconds = 1;           // 슬로모션 테스트의 녹화 길이 (초)

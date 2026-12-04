@@ -401,105 +401,6 @@ void GameProfile::UpdateGenre()
     else genre = GENRE_GENERAL;
 }
 
-void GameProfile::BeginStillSession()
-{
-    stillBase = stillBoxes;
-    stillSessionBegun = true;
-}
-
-static float BoxIou(const StillBox& a, const StillBox& b)
-{
-    const float ix = std::max(0.0f, std::min(a.x + a.w, b.x + b.w) - std::max(a.x, b.x));
-    const float iy = std::max(0.0f, std::min(a.y + a.h, b.y + b.h) - std::max(a.y, b.y));
-    const float inter = ix * iy, uni = a.w * a.h + b.w * b.h - inter;
-    return uni > 0 ? inter / uni : 0;
-}
-
-// a의 넓이 중 boxes가 덮은 비율. 이번에 찾은 상자끼리는 겹치지 않으므로 겹친 넓이를 더해 1로 자른다.
-static float BoxCoverage(const StillBox& a, const std::vector<StillBox>& boxes)
-{
-    const float area = a.w * a.h;
-    if (area <= 0) return 0;
-    float inter = 0;
-    for (const StillBox& b : boxes) {
-        const float ix = std::max(0.0f, std::min(a.x + a.w, b.x + b.w) - std::max(a.x, b.x));
-        const float iy = std::max(0.0f, std::min(a.y + a.h, b.y + b.h) - std::max(a.y, b.y));
-        inter += ix * iy;
-    }
-    return std::min(1.0f, inter / area);
-}
-
-void GameProfile::UpdateStillSession(const std::vector<StillBox>& found, double movingSeconds, float aspect)
-{
-    // 화면이 거의 움직이지 않았으면 고정인지 가릴 수 없으므로 시작할 때 그대로 둔다.
-    if (movingSeconds < kStillBoxMinMoving) {
-        stillBoxes = stillBase;
-        return;
-    }
-    std::vector<StillBox> out;
-    std::vector<bool> used(found.size(), false);
-    // 저장된 상자를 둘 이상 덮는 상자는 이웃 상자들이 붙어 찾아진 것이다. 이런 상자와 짝지어 위치를 옮기면
-    // 상자가 확대할 때마다 붙은 상자 쪽으로 넓어지므로 짝으로 쓰지 않는다 (덮인 비율로만 확인한다).
-    std::vector<bool> merged(found.size(), false);
-    for (size_t i = 0; i < found.size(); i++) {
-        int covered = 0;
-        for (const StillBox& b : stillBase)
-            if (BoxCoverage(b, { found[i] }) >= kStillBoxCover) covered++;
-        merged[i] = covered >= 2;
-    }
-    std::vector<StillBox> confirmed;  // 이번 확대에서 확인된 기존 상자 (새 상자를 더할지 가를 때 쓴다)
-    for (const StillBox& b : stillBase) {
-        int best = -1;
-        float bestIou = 0.4f;  // 이만큼 겹쳐야 같은 상자로 본다
-        for (size_t i = 0; i < found.size(); i++) {
-            if (merged[i]) continue;
-            const float iou = BoxIou(b, found[i]);
-            if (iou >= bestIou) {
-                bestIou = iou;
-                best = (int)i;
-            }
-        }
-        StillBox m = b;
-        if (best >= 0) {
-            // 확신도가 높을수록 기존 위치를 믿는다. 해상도나 UI 배율이 바뀌어 조금 어긋났으면 점점 옮겨 간다.
-            const StillBox& f = found[best];
-            const float wb = b.confidence / (b.confidence + 1.0f);
-            m.x = b.x * wb + f.x * (1 - wb);
-            m.y = b.y * wb + f.y * (1 - wb);
-            m.w = b.w * wb + f.w * (1 - wb);
-            m.h = b.h * wb + f.h * (1 - wb);
-            m.confidence = std::min(b.confidence + 1.0f, kStillBoxMaxConfidence);
-            m.aspect = aspect;
-            used[best] = true;
-            confirmed.push_back(b);
-        } else if (BoxCoverage(b, found) >= kStillBoxCover) {
-            // 이웃 상자와 붙어 큰 상자로 찾았거나 여러 조각으로 나뉘어 찾았어도 그 자리가 고정이면 확인된 것으로 본다.
-            // 상자 모양이 달라 위치는 옮기지 않는다.
-            m.confidence = std::min(b.confidence + 1.0f, kStillBoxMaxConfidence);
-            m.aspect = aspect;
-            confirmed.push_back(b);
-        } else {
-            m.confidence = b.confidence - 1.0f;
-        }
-        if (m.confidence > 0) out.push_back(m);
-    }
-    for (size_t i = 0; i < found.size(); i++) {
-        if (used[i]) continue;
-        // 대부분이 이번에 확인된 기존 상자 자리면 기존 상자들이 붙거나 나뉜 것이므로 새 상자로 더하지 않는다.
-        // 확인되지 않은 기존 상자 안에서 찾은 상자는 더한다 (UI 크기를 줄이면 작아진 UI가 옛 큰 상자 안에 들어간다).
-        if (BoxCoverage(found[i], confirmed) >= kStillBoxCover) continue;
-        StillBox m = found[i];
-        m.confidence = 1.0f;
-        m.aspect = aspect;
-        out.push_back(m);
-    }
-    std::stable_sort(out.begin(), out.end(), [](const StillBox& a, const StillBox& b) {
-        return a.confidence != b.confidence ? a.confidence > b.confidence : a.w * a.h > b.w * b.h;
-    });
-    if (out.size() > (size_t)kStillBoxMax) out.resize(kStillBoxMax);
-    stillBoxes = out;
-}
-
 bool GameProfile::Save(const std::wstring& dir) const
 {
     CreateDirectoryW(dir.c_str(), nullptr);
@@ -641,8 +542,7 @@ bool GameProfile::Load(const std::wstring& path)
         b.aspect = std::clamp(boxValues[i + 5], 0.0f, 10.0f);
         if (b.w > 0 && b.h > 0 && b.confidence > 0) stillBoxes.push_back(b);
     }
-    stillBase.clear();
-    stillSessionBegun = false;
+    still = StillTracker();
 
     std::vector<float> mapValues = ReadArray(text, "map");
     if (mapValues.size() == map.size() * 5) {

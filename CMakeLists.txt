@@ -44,6 +44,8 @@ add_executable(OpenScaler WIN32
     src/gui.cpp
     src/gui.h
     src/shaders.h
+    src/still_tracker.cpp
+    src/still_tracker.h
     src/framegen.cpp
     src/framegen.h
     src/framegen_shaders.h

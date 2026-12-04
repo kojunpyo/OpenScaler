@@ -332,8 +332,12 @@ struct ScalingSession {
     // 화면 위 상태 표시
     com_ptr<ID2D1Bitmap1> d2dTarget;  // 백버퍼를 Direct2D에서 그릴 수 있게 감싼 것
     com_ptr<IDWriteTextFormat> textFormat;
+    com_ptr<IDWriteTextFormat> smallFormat;  // 고정 UI 상자의 확신도
     com_ptr<ID2D1SolidColorBrush> textBrush;
     com_ptr<ID2D1SolidColorBrush> bgBrush;
+    com_ptr<ID2D1SolidColorBrush> savedBoxBrush;
+    com_ptr<ID2D1SolidColorBrush> foundBoxBrush;
+    com_ptr<ID2D1StrokeStyle> dashStyle;
 
     // 통계
     int capturedFrames = 0;
@@ -1208,6 +1212,13 @@ static void StartScaling(HWND target)
                                                 DWRITE_FONT_STRETCH_NORMAL, s->outH / 45.0f, L"ko-kr", s->textFormat.put()));
     check_hresult(g_d2dCtx->CreateSolidColorBrush(D2D1::ColorF(1.0f, 1.0f, 1.0f, 1.0f), s->textBrush.put()));
     check_hresult(g_d2dCtx->CreateSolidColorBrush(D2D1::ColorF(0.0f, 0.0f, 0.0f, 0.6f), s->bgBrush.put()));
+    check_hresult(g_dwFactory->CreateTextFormat(L"Segoe UI", nullptr, DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_FONT_STYLE_NORMAL,
+                                                DWRITE_FONT_STRETCH_NORMAL, s->outH / 72.0f, L"ko-kr", s->smallFormat.put()));
+    check_hresult(g_d2dCtx->CreateSolidColorBrush(D2D1::ColorF(0x00AFF0), s->savedBoxBrush.put()));
+    check_hresult(g_d2dCtx->CreateSolidColorBrush(D2D1::ColorF(0xA6DAF4), s->foundBoxBrush.put()));
+    const D2D1_STROKE_STYLE_PROPERTIES dash = D2D1::StrokeStyleProperties(D2D1_CAP_STYLE_FLAT, D2D1_CAP_STYLE_FLAT, D2D1_CAP_STYLE_FLAT,
+                                                                          D2D1_LINE_JOIN_MITER, 10.0f, D2D1_DASH_STYLE_DASH);
+    check_hresult(static_cast<ID2D1Factory*>(g_d2dFactory.get())->CreateStrokeStyle(dash, nullptr, 0, s->dashStyle.put()));
     g_osdUntil = Clock::now() + std::chrono::milliseconds(3000);
 
     s->session.StartCapture();
@@ -1348,19 +1359,68 @@ static void DrawCursor(ScalingSession* s)
 }
 
 // 반투명 검은 상자 위에 글자를 그린다. alignBottom이면 y는 상자의 아래쪽 끝이다.
-static void DrawLabel(ScalingSession* s, const wchar_t* text, float x, float y, bool alignBottom)
+static void DrawLabel(ScalingSession* s, const wchar_t* text, float x, float y, bool alignBottom, IDWriteTextFormat* format = nullptr)
 {
+    if (!format) format = s->textFormat.get();
     com_ptr<IDWriteTextLayout> layout;
-    check_hresult(g_dwFactory->CreateTextLayout(text, (UINT32)wcslen(text), s->textFormat.get(), 4000.0f, 4000.0f,
-                                                layout.put()));
+    check_hresult(g_dwFactory->CreateTextLayout(text, (UINT32)wcslen(text), format, 4000.0f, 4000.0f, layout.put()));
     DWRITE_TEXT_METRICS m;
     check_hresult(layout->GetMetrics(&m));
-    float pad = s->textFormat->GetFontSize() * 0.5f;
+    float pad = format->GetFontSize() * (format == s->textFormat.get() ? 0.5f : 0.25f);
     float h = m.height + pad * 2;
     if (alignBottom) y -= h;
     D2D1_ROUNDED_RECT bg = { { x, y, x + m.width + pad * 2, y + h }, pad * 0.6f, pad * 0.6f };
     g_d2dCtx->FillRoundedRectangle(bg, s->bgBrush.get());
     g_d2dCtx->DrawTextLayout({ x + pad, y + pad }, layout.get(), s->textBrush.get());
+}
+
+// 고정 UI 상자를 테두리로 그린다. 실선: 이 게임의 프로필에 있는 상자 (숫자는 확신도), 점선: 이번 확대에서 찾았고 아직 프로필에 없는 상자.
+static void DrawStillBoxes(ScalingSession* s, float left, float top, float right, float bottom, float labelX, float labelY)
+{
+    const float line = std::max(2.0f, std::round(s->outH / 400.0f));
+    auto drawBox = [&](const StillBox& b, ID2D1Brush* brush, ID2D1StrokeStyle* style) {
+        // 상자 안의 UI를 가리지 않게 테두리를 바깥쪽에 두고, 밝은 화면에서도 보이게 어두운 선을 밑에 깐다.
+        const D2D1_RECT_F r = { std::round(left + b.x * (right - left)) - line / 2, std::round(top + b.y * (bottom - top)) - line / 2,
+                                std::round(left + (b.x + b.w) * (right - left)) + line / 2, std::round(top + (b.y + b.h) * (bottom - top)) + line / 2 };
+        g_d2dCtx->DrawRectangle(r, s->bgBrush.get(), line * 2);
+        g_d2dCtx->DrawRectangle(r, brush, line, style);
+        return r;
+    };
+
+    // 지금 화면에 있는 상자만 그린다. 다른 화면의 상자는 그 UI가 다시 보일 때까지 쉰다.
+    const StillTracker& tracker = s->profile.still;
+    const double moving = tracker.MovingSeconds();
+    std::vector<StillBox> saved, found;
+    int away = 0;
+    for (const auto& item : tracker.Items()) {
+        const bool kept = item.base.confidence > 0 || (item.Seen() && moving >= kStillBoxMinMoving);
+        if (item.state != StillTracker::ACTIVE) {
+            away += kept;
+            continue;
+        }
+        StillBox b = item.box;
+        b.confidence = std::min(item.base.confidence + (item.Seen() && moving >= kStillBoxMinMoving ? 1.0f : 0.0f), kStillBoxMaxConfidence);
+        (kept ? saved : found).push_back(b);
+    }
+
+    // 설명이 상자를 가리지 않게 먼저 그린다.
+    wchar_t text[256];
+    int n = swprintf_s(text, L"고정 UI 상자  ·  실선: 저장된 상자 %d개 (숫자는 확신도)  ·  점선: 새로 찾은 상자 %d개  ·  지금 화면에 없어 쉬는 상자 %d개",
+                       (int)saved.size(), (int)found.size(), away);
+    if (!g_settings.fgLearn) swprintf_s(text + n, std::size(text) - n, L"\n게임별 학습이 꺼져 있어 새로 찾지 않음");
+    else if (moving < kStillBoxMinMoving) swprintf_s(text + n, std::size(text) - n, L"\n화면이 움직인 시간 %.0f / %.0f초 (채우면 상자를 저장)", std::floor(moving), kStillBoxMinMoving);
+    DrawLabel(s, text, labelX, labelY, false);
+
+    for (const StillBox& b : found) drawBox(b, s->foundBoxBrush.get(), s->dashStyle.get());
+    const float tagH = s->smallFormat->GetFontSize() * 2.0f;
+    for (const StillBox& b : saved) {
+        const D2D1_RECT_F r = drawBox(b, s->savedBoxBrush.get(), nullptr);
+        wchar_t tag[16];
+        swprintf_s(tag, L"%.0f", b.confidence);
+        // 상자 위에 붙이고, 화면 맨 위라 자리가 없으면 아래에 붙인다.
+        if (r.top - line - tagH >= top) DrawLabel(s, tag, r.left - line, r.top - line, true, s->smallFormat.get());
+        else DrawLabel(s, tag, r.left - line, r.bottom + line, false, s->smallFormat.get());
+    }
 }
 
 // 설정을 바꾸면 잠깐(또는 항상) 현재 상태를 보여 주고, 비교 모드에서는 양쪽에 이름표를 붙인다.
@@ -1370,7 +1430,8 @@ static void DrawOsd(ScalingSession* s)
     const bool slowMoMessage = g_slowMo.state == SLOWMO_OFF && Clock::now() < g_slowMo.messageUntil;
     const bool playing = g_slowMo.state == SLOWMO_PLAYING;
     const bool showSlowMo = slowMoMessage || (g_slowMo.state != SLOWMO_OFF && (!playing || g_slowMo.label));
-    if (!showStatus && !g_settings.compare && !showSlowMo) return;
+    const bool showStill = g_settings.fgShowStill && g_settings.frameGen && g_frameGen;
+    if (!showStatus && !g_settings.compare && !showSlowMo && !showStill) return;
 
     float left = (float)(s->dstScreen.left - s->monitor.left);
     float top = (float)(s->dstScreen.top - s->monitor.top);
@@ -1380,6 +1441,11 @@ static void DrawOsd(ScalingSession* s)
 
     g_d2dCtx->SetTarget(s->d2dTarget.get());
     g_d2dCtx->BeginDraw();
+
+    // 상태 표시와 슬로모션 표시가 함께 떠 있으면 설명을 그 아래에 놓는다.
+    if (showStill)
+        DrawStillBoxes(s, left, top, right, bottom, left + margin,
+                       top + margin + s->textFormat->GetFontSize() * ((showStatus ? 6.0f : 0.0f) + (showSlowMo ? 4.5f : 0.0f)));
 
     if (showStatus) {
         wchar_t text[384];
@@ -2236,7 +2302,7 @@ int wmain(int argc, wchar_t** argv)
     float regionBench[4] = { 0.25f, 0.0f, 0.5f, 1.0f };
     std::wstring importProfile, exportProfileName, exportProfileFile;  // 학습 데이터 공유 (설정 창 버튼과 같다)
     std::wstring fgCiTestDir;
-    std::wstring fgSelfTestDir, rifeBenchDir, fgGapTestDump, fgGapTestOut, fgGapTestProfile, fgSeqTestDump, fgSeqTestOut;
+    std::wstring fgSelfTestDir, rifeBenchDir, fgGapTestDump, fgGapTestOut, fgGapTestProfile, fgSeqTestDump, fgSeqTestOut, fgBoxTestA, fgBoxTestB;
     SeqTestOptions seqOptions;
     std::wstring fgLearnTestDump, fgLearnTestOut, fgLearnTestProfile;
     int learnLoops = 40, learnStep = 2;
@@ -2296,6 +2362,10 @@ int wmain(int argc, wchar_t** argv)
             fgSeqTestDump = argv[++i];
             fgSeqTestOut = argv[++i];
         }
+        else if (a == L"--fg-boxtest" && i + 2 < argc) {
+            fgBoxTestA = argv[++i];
+            fgBoxTestB = argv[++i];
+        }
         else if (a == L"--seq-modes" && i + 1 < argc) {
             seqOptions.modes.clear();
             for (const wchar_t* p = argv[++i]; *p;) {
@@ -2341,6 +2411,7 @@ int wmain(int argc, wchar_t** argv)
         else if (a == L"--fg-rife") SetFgMode(g_settings, FG_MODE_RIFE);
         else if (a == L"--fg-block") SetFgMode(g_settings, FG_MODE_BLOCK);
         else if (a == L"--fg-visualize") g_settings.fgVisualize = true;
+        else if (a == L"--fg-show-still") g_settings.fgShowStill = true;
         else if (a == L"--no-gpu-priority") g_gpuPriorityAllowed = false;
         else if (a == L"--fg-old") fgFeatures = 0;  // 비교 측정용: 1.6.0에서 더한 프레임 생성 처리를 모두 끈다
         else if (a == L"--rife-gpu-priority" && i + 1 < argc) g_rifeGpuClass = std::clamp(_wtoi(argv[++i]), 0, 5);
@@ -2441,6 +2512,11 @@ int wmain(int argc, wchar_t** argv)
         }
         if (!fgSeqTestDump.empty()) {
             exitCode = RunFrameGenSeqTest(g_device.get(), g_ctx.get(), fgSeqTestDump, fgSeqTestOut, seqOptions);
+            MagUninitialize();
+            return exitCode;
+        }
+        if (!fgBoxTestA.empty()) {
+            exitCode = RunFrameGenBoxTest(g_device.get(), g_ctx.get(), fgBoxTestA, fgBoxTestB, seqOptions.profile);
             MagUninitialize();
             return exitCode;
         }

@@ -991,6 +991,12 @@ void DrawFrameGenBox(Settings& s, const ScalingStatus& status, bool& changed)
         if (PixelCheckbox("움직임 시각화", &s.fgVisualize)) changed = true;
         HelpMarker("찾아낸 움직임을 색으로 보여 줘요. 방향은 색, 빠르기는 진하기예요.");
     }
+    if (PixelCheckbox("고정 UI 시각화", &s.fgShowStill)) changed = true;
+    HelpMarker("늘 같은 자리에 있어 지키는 UI(체력, 핫바 등)의 상자를 확대 화면에 테두리로 보여 줘요. 프레임 생성을 켰을 때만 보여요.\n"
+               "실선: 이 게임에 저장된 상자예요. 숫자는 확신도(1~8)로, 확대할 때마다 다시 확인되면 올라가요.\n"
+               "점선: 이번에 새로 찾은 상자예요. 화면이 20초쯤 움직이면 저장돼요.\n"
+               "메뉴처럼 그 UI가 없는 화면으로 넘어가면 상자를 쉬게 하고, 돌아오면 다시 켜요.\n"
+               "상자가 없는 UI도 한동안 그대로면 지켜요. 상자는 다음 확대에서 처음부터 지킬 곳이에요.");
 
     // 프레임 생성 영역: 확대 중인 게임의 프로필에 저장한다.
     ImGui::AlignTextToFramePadding();

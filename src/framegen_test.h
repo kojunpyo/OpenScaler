@@ -51,6 +51,10 @@ struct SeqTestOptions {
 int RunFrameGenSeqTest(ID3D11Device* device, ID3D11DeviceContext* context, const std::wstring& dumpDir, const std::wstring& outDir,
                        const SeqTestOptions& options);
 
+// 화면 전환 시험 (--fg-boxtest 덤프A 덤프B [--seq-profile 파일.json]): 두 녹화를 번갈아 넣으며 고정 UI 상자가 켜지고 쉬는 때를 낸다
+int RunFrameGenBoxTest(ID3D11Device* device, ID3D11DeviceContext* context, const std::wstring& dumpA, const std::wstring& dumpB,
+                       const std::wstring& profilePath);
+
 // RIFE 학습 시험 (--fg-learntest 덤프 출력 [--learn-profile 파일.json] [--learn-loops 40] [--learn-step 2]):
 // 녹화를 실제 경로로 반복해 넣으며 블록 매칭과 RIFE 채점을 쌓고, 회마다 RIFE가 블록 매칭보다 몇 dB 좋은지와 고른 입력 높이를 낸다.
 int RunFrameGenLearnTest(ID3D11Device* device, ID3D11DeviceContext* context, const std::wstring& dumpDir, const std::wstring& outDir,
