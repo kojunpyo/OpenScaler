@@ -218,6 +218,7 @@ FgGenerator=1         ; 0: 블록 매칭, 1: RIFE (기본값)
 FgQuality=1           ; 정밀도. 0: 낮음, 1: 기본, 2: 높음
 FgPreset=0            ; 화면 지도. 0: 자동, 1: 끔
 FgLearn=1             ; 1이면 게임별 학습
+FgStillUi=1           ; 1이면 고정 UI 보호
 SlowMoHz=0            ; 슬로모션 테스트의 주사율. 0이면 모니터 주사율 (120Hz보다 낮으면 120Hz)
 SlowMoSeconds=1       ; 슬로모션 테스트의 녹화 길이 (1~3초)
 ```
@@ -305,7 +306,7 @@ SlowMoSeconds=1       ; 슬로모션 테스트의 녹화 길이 (1~3초)
 
 | 기능 | 설명 |
 |---|---|
-| 고정 UI 보호 | 늘 같은 자리에 있는 UI(체력, 핫바, 점수판)는 만든 프레임에서도 원래 픽셀을 그대로 둡니다. 게임마다 위치를 기억합니다 ([5.3 고정 UI 보호](#53-고정-ui-보호)) |
+| 고정 UI 보호 | 늘 같은 자리에 있는 UI(체력, 핫바, 점수판)는 만든 프레임에서도 원래 픽셀을 그대로 둡니다. 게임마다 위치를 기억하며, 기본으로 켜져 있고 설정 창이나 메뉴에서 끌 수 있습니다 ([5.3 고정 UI 보호](#53-고정-ui-보호)) |
 | 게임별 학습과 화면 지도 | 만든 프레임을 스스로 채점해 게임마다 설정을 맞추고, 자주 움직이는 곳과 방향을 기억합니다 ([게임별 학습](#5-게임별-학습)) |
 
 #### 영역: 움직이는 곳만 만들기
@@ -348,7 +349,7 @@ SlowMoSeconds=1       ; 슬로모션 테스트의 녹화 길이 (1~3초)
 |---|---|
 | 비교 모드 | 화면을 반으로 나눠 왼쪽은 일반 확대(프레임 생성 없음), 오른쪽은 OpenScaler 결과를 보여 줍니다 |
 | 슬로모션 테스트 | 짧게 녹화해 고주사율 모니터만큼 프레임을 채운 뒤 느리게 재생합니다. 기본값은 모니터 주사율이고, 60Hz 모니터에서는 120Hz로 만듭니다. 고주사율 모니터가 없어도 생성된 프레임을 모두 볼 수 있습니다 |
-| 움직임 시각화 | 찾아낸 움직임을 색(방향)과 진하기(빠르기)로 보여 줍니다 (블록 매칭, 외삽) |
+| 움직임 시각화 | 찾아낸 움직임을 색(방향)과 진하기(빠르기)로 보여 줍니다 (블록 매칭 보간과 외삽에서만 켤 수 있습니다) |
 | 고정 UI 시각화 | 지금 화면에서 지키는 고정 UI 상자를 테두리로 보여 줍니다 (그림과 읽는 법은 [5.3](#53-고정-ui-보호)) |
 | 화면 위 상태 표시 | 알고리즘, 해상도, 출력 fps, 게임 fps, 움직임 찾기와 합성 시간을 확대 화면 구석에 표시합니다 |
 | 마우스 좌표 변환 | 확대된 화면에서 클릭한 위치를 원래 창의 위치로 옮겨 전달하고, 커서는 확대된 위치에 그립니다 |
@@ -500,7 +501,9 @@ RIFE를 쓰는 동안에도 블록 매칭은 뒤에서 함께 돌며 보간 값�
 | 저장 | 화면이 움직인 시간이 20초를 넘으면 | 상자의 위치와 확신도를 프로필에 저장합니다. 화면 자체는 저장하지 않습니다 |
 | 다음 확대 | 시작할 때 | 저장된 상자 안을 처음부터 지키고, 그 UI가 보이면 확신도를 올립니다 |
 
-설정 창이나 메뉴에서 **고정 UI 시각화**를 켜면 지금 켜진 상자를 확대 화면에서 볼 수 있습니다. 실선은 저장된 상자(숫자는 확신도 1\~8), 점선은 이번에 새로 찾아 아직 저장하지 않은 상자입니다.
+고정 UI 보호는 기본으로 켜져 있습니다. 설정 창이나 메뉴의 **프레임 생성** 구역에서 **고정 UI 보호**를 끄면 바로 멈추고, 저장된 상자는 지우지 않으므로 다시 켜면 이어서 씁니다.
+
+같은 곳에서 **고정 UI 시각화**를 켜면 지금 켜진 상자를 확대 화면에서 볼 수 있습니다. 실선은 저장된 상자(숫자는 확신도 1\~8), 점선은 이번에 새로 찾아 아직 저장하지 않은 상자입니다.
 
 ![마인크래프트의 고정 UI 상자: 왼쪽 게임 화면에서는 체력부터 핫바까지 상자 하나, 오른쪽 게임 메뉴에서는 상자 없음](docs/still_boxes_minecraft.png)
 
@@ -518,14 +521,14 @@ RIFE를 쓰는 동안에도 블록 매칭은 뒤에서 함께 돌며 보간 값�
 | 계산으로 만든 장면, 조준점과 얇은 글자 (조준점 부분) | 28.8dB | 31.6dB |
 | 계산으로 만든 리듬게임 장면 (노트) | 23.6dB | 23.6dB (나빠지지 않음) |
 | DJMAX 녹화, 세 장이 같은 고정 픽셀 | 50.2dB, 깨짐 0.096% | 50.8dB, 깨짐 0.092% |
-| 마인크래프트 녹화, 체력 하트 부분 | 28.0dB | 30.6dB (고정 UI 증거 없이 30.1dB) |
+| 마인크래프트 녹화, 체력 하트 부분 | 27.8dB | 30.3dB (고정 UI 증거 없이 29.7dB) |
 | 마인크래프트 30fps → 60fps 실시간, 체력 하트 픽셀이 8/255 넘게 달라진 비율 | 51% | 27% (고정 UI 증거 없이) |
 
-![마인크래프트 체력 하트: 정답, 고정 UI 보호를 끈 생성 프레임, 켠 생성 프레임](docs/fg_still_hearts.png)
+![마인크래프트 체력 하트: 정답, 고정 UI 보호를 끈 생성 프레임, 켠 생성 프레임. 오른쪽은 마지막 두 하트를 더 크게 본 것](docs/fg_still_hearts.png)
 
-> 마인크래프트 녹화에서 만든 프레임의 체력 하트 부분을 3배로 키웠습니다. 위부터 정답(건너뛴 실제 프레임), 처리를 끈 결과, 고정 UI 보호를 켠 결과입니다. 끄면 뒤의 풀이 움직이는 대로 하트의 검은 테두리가 번지고, 켜면 정답처럼 또렷합니다.
+> 시점을 돌리며 녹화한 마인크래프트에서 블록 매칭 보간으로 만든 프레임입니다. 3초 녹화를 여덟 번 이어 넣어 고정 UI를 충분히 본 뒤의 한 장입니다. 위부터 정답(건너뛴 실제 프레임), 고정 UI 보호를 끈 결과, 켠 결과이고, 오른쪽은 마지막 두 하트를 더 크게 본 것입니다. 끄면 뒤의 풀이 움직이는 대로 검은 테두리가 번지고 마지막 하트의 오른쪽 끝이 뭉개집니다. 켜면 하트 끝까지 정답처럼 또렷합니다.
 
-- **마인크래프트**: 고정 UI 증거가 없을 때는 9, 10번째 하트가 완전히 지켜졌지만 1\~8번째 하트는 가장자리가 깨졌습니다. 증거를 더하자 녹화에서 하트 부분이 30.1dB에서 30.6dB로 더 좋아졌습니다.
+- **마인크래프트**: 고정 UI 증거가 없을 때는 9, 10번째 하트가 완전히 지켜졌지만 1\~8번째 하트는 가장자리가 깨졌습니다. 증거를 더하자 마지막 하트까지 테두리가 또렷해졌고, 녹화에서 하트 부분이 29.7dB에서 30.3dB로 더 좋아졌습니다.
 - **DJMAX**: 배경 영상이 움직이는 곡의 녹화에서는 건반 틀이 양쪽 기둥과 아래 판, 상자 세 개로 잡힙니다.
 - **저장된 상자의 효과**: 녹화로 저장한 상자를 가지고 같은 장면을 다시 넣으면, 처음 48쌍의 고정 픽셀이 마인크래프트 45.6dB, DJMAX 52.5dB입니다. UI 가장자리만 상자로 저장하던 이전 방식은 40.4dB, 51.3dB였습니다.
 - **화면 전환**: 두 게임의 녹화를 다른 화면으로 보고 번갈아 넣으면, 화면이 바뀔 때 0.5초 만에 이전 상자가 쉬고, 본 적 있는 화면으로 돌아오면 0.5초 만에 그 화면의 상자만 켜집니다.
@@ -1158,12 +1161,12 @@ OpenScaler.exe --target "창 제목 일부" --mode 4 --sharp 0.5 --fg --duration
 | | [`src/game_profile.*`](src/game_profile.cpp) | 게임별 학습: 설정 자동 조정, 화면 지도, `profiles/*.json` 저장 |
 | | [`src/still_tracker.*`](src/still_tracker.cpp) | 고정 UI 상자: 찾기, 지금 화면에 있는지 확인, 확신도 |
 | 설정 창 | [`src/gui.*`](src/gui.cpp) | Dear ImGui로 그린 설정 창 |
-| 테스트 | [`src/framegen_test.*`](src/framegen_test.cpp) | 자체 테스트 (`--fg-selftest`, `--fg-citest`, `--fg-gaptest`, `--fg-seqtest`, `--fg-learntest`, `--fg-featuretest`, `--fg-pacetest`, `--fg-regiontest`, `--fg-regionbench`, `--rife-bench`) |
+| 테스트 | [`src/framegen_test.*`](src/framegen_test.cpp) | 자체 테스트 (`--fg-selftest`, `--fg-citest`, `--fg-gaptest`, `--fg-seqtest`, `--fg-boxtest`, `--fg-learntest`, `--fg-featuretest`, `--fg-pacetest`, `--fg-regiontest`, `--fg-regionbench`, `--rife-bench`) |
 | | [`tools/test/`](tools/test) | 수동 테스트 스크립트 (다른 확대 프로그램과 비교, 등급 매기기, 측정용 창) |
 | 도구 | [`tools/make_icon.ps1`](tools/make_icon.ps1), [`tools/rife_export.py`](tools/rife_export.py) | 로고와 아이콘 생성, RIFE 모델을 ONNX로 변환 |
 | | [`tools/profile_info.py`](tools/profile_info.py) | 학습 데이터 요약, 비교, 형식 검사 (CI가 `shared-profiles/`를 검사) |
 | 학습 데이터 | [`shared-profiles/`](shared-profiles) | 게임마다 가장 잘 학습된 공유 데이터 ([9.4](#94-학습-데이터-올리기)) |
-| 외부 코드 | [`third_party/`](third_party) | FSR 1.0 헤더, Dear ImGui 1.91.5, ONNX Runtime 헤더, Neo둥근모 Pro 글꼴 (모두 수정 없음) |
+| 외부 코드 | [`third_party/`](third_party) | FSR 1.0 헤더, Dear ImGui 1.91.5, ONNX Runtime 헤더, Neo둥근모 Pro 글꼴 (모두 수정 없음), Bicubic 코드의 라이선스 |
 | 기타 | `assets/`, `docs/`, `.github/` | 로고와 아이콘, 스크린샷과 측정 기록, 자동 빌드와 배포, 이슈와 PR 템플릿 |
 | | [`CONTRIBUTING.md`](CONTRIBUTING.md) | 이슈와 PR을 올리는 방법, 코드와 문서 규칙 |
 
@@ -1209,6 +1212,6 @@ PR을 열면 GitHub Actions가 파일 형식을 검사합니다. **이미 있는
 - `third_party/imgui`의 Dear ImGui는 Omar Cornut의 저작물이며 MIT 라이선스를 따릅니다 ([third_party/imgui/LICENSE.txt](third_party/imgui/LICENSE.txt)).
 - `third_party/onnxruntime`의 헤더는 Microsoft의 저작물이며 MIT 라이선스를 따릅니다 ([third_party/onnxruntime/LICENSE](third_party/onnxruntime/LICENSE)).
 - `tools/rife_export.py`의 신경망 구조는 [Practical-RIFE](https://github.com/hzwer/Practical-RIFE)(MIT, Copyright (c) 2021 hzwer)를 옮긴 것입니다. 학습 모델도 같은 MIT로 공개되어 있습니다.
-- `src/shaders.h`의 Bicubic 함수는 MJP의 [Catmull-Rom 샘플링 코드](https://gist.github.com/TheRealMJP/c83b8c0f46b63f3a88a5986f4fa982b1)(MIT, Copyright (c) 2019 MJP)를 옮긴 것입니다. 라이선스 전문은 파일 맨 위에 있습니다.
+- `src/shaders.h`의 Bicubic 함수는 MJP의 [Catmull-Rom 샘플링 코드](https://gist.github.com/TheRealMJP/c83b8c0f46b63f3a88a5986f4fa982b1)(MIT, Copyright (c) 2019 MJP)를 옮긴 것입니다. 라이선스 전문은 파일 맨 위와 [third_party/mjp/LICENSE.txt](third_party/mjp/LICENSE.txt)에 있습니다.
 - 릴리스 zip의 `rife` 폴더에 든 ONNX Runtime은 Microsoft의 MIT 라이선스, RIFE 모델은 hzwer의 MIT 라이선스를 따릅니다. DirectML.dll은 오픈소스가 아니며, 앱과 함께 배포하는 것을 허용하는 Microsoft의 라이선스를 따릅니다. 각 라이선스와 고지는 폴더 안의 `LICENSE-*.txt`, `ThirdPartyNotices-*.txt`에 있습니다.
 - `third_party/neodgm`의 Neo둥근모 Pro는 정은빈(Dalgona.)의 저작물이며 SIL Open Font License 1.1을 따릅니다 ([third_party/neodgm/OFL.txt](third_party/neodgm/OFL.txt)). 김중태 님이 퍼블릭 도메인으로 공개한 둥근모꼴을 바탕으로 만든 글꼴이며, 수정 없이 실행 파일에 넣어 씁니다.

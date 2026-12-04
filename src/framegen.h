@@ -83,13 +83,19 @@ public:
     FrameGen(ID3D11Device* device, ID3D11DeviceContext* context);
 
     void SetProfile(GameProfile* profile);
-    void SetFeatures(int features) { m_features = features; }  // FgFeature 조합
+    void SetFeatures(int features)  // FgFeature 조합
+    {
+        m_allowedFeatures = features;
+        m_features = m_stillUi ? features : features & ~(FG_FEATURE_STILL | FG_FEATURE_UIBOX);
+    }
+    void SetStillUi(bool on);  // 설정의 고정 UI 보호. 끄면 고정 UI 처리 두 가지를 뺀다
     int Features() const { return m_features; }
     // 프로필 내용을 통째로 바꿨을 때 (공유받은 데이터를 가져옴): 화면 지도를 다시 올리고 처음부터 쌓는다
     void ProfileReloaded()
     {
         m_mapUploaded = -1;
         Reset();
+        if (m_profile) SetProfile(m_profile);  // 가져온 고정 UI 상자로 다시 좇기 시작한다 (하지 않으면 빈 결과가 상자를 덮어쓴다)
     }
     void Reset();
 
@@ -409,7 +415,9 @@ private:
     std::deque<CutCheck> m_cutChecks;
     long long m_cutSeq = -1;      // 장면 전환으로 판단한 쌍의 뒤 프레임 번호
     long long m_cutCounted = -1;
-    int m_features = FG_FEATURE_ALL;
+    int m_features = FG_FEATURE_ALL;         // 지금 쓰는 처리
+    int m_allowedFeatures = FG_FEATURE_ALL;  // SetFeatures로 정한 처리 (고정 UI 보호를 다시 켜면 여기로 돌아온다)
+    bool m_stillUi = true;
     com_ptr<ID3D11Texture2D> m_mapTex;
     com_ptr<ID3D11ShaderResourceView> m_mapSrv;
     int m_mapUploaded = -1;

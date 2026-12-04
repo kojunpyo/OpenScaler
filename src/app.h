@@ -31,6 +31,7 @@ struct Settings {
     int fgGenerator = 1;             // 0: 블록 매칭 (게임별 학습이 맞춘다), 1: RIFE (기본값)
     int fgPreset = FG_PRESET_AUTO;   // 화면 지도: 자동이면 채점에서 더 좋을 때만 쓴다
     bool fgLearn = true;             // 게임별 학습
+    bool fgStillUi = true;           // 고정 UI 보호 (끄면 저장된 상자는 그대로 두고 쓰지 않는다)
     bool fgVisualize = false;        // 움직임을 색으로 표시 (발표용, 저장하지 않는다)
     bool fgShowStill = false;        // 고정 UI 상자를 테두리로 표시 (저장하지 않는다)
 

@@ -980,7 +980,7 @@ void DrawFrameGenBox(Settings& s, const ScalingStatus& status, bool& changed)
     if (ImGui::Combo("##fgquality", &s.fgQuality, kQualityNames, IM_ARRAYSIZE(kQualityNames))) changed = true;
     HelpMarker("움직임을 찾는 영상의 해상도예요. 높을수록 작은 물체까지 정확하지만 계산이 늘어요.\n"
                "RIFE가 제때 끝나지 못하면 자동으로 낮춰요.");
-    // 화면 지도와 움직임 시각화는 블록 매칭에만 쓰이므로 그때만 보여 준다.
+    // 화면 지도는 블록 매칭에만 쓰이므로 그때만 보여 준다. 움직임 시각화는 없어진 것처럼 보이지 않게 흐리게 남긴다.
     if (fgMode != FG_MODE_RIFE) {
         static const char* const kMapNames[] = { "자동", "끔" };
         RowLabel("화면 지도");
@@ -988,10 +988,18 @@ void DrawFrameGenBox(Settings& s, const ScalingStatus& status, bool& changed)
         if (ImGui::Combo("##fgmap", &s.fgPreset, kMapNames, IM_ARRAYSIZE(kMapNames))) changed = true;
         HelpMarker("게임별 학습이 쌓은 화면 지도(자주 움직이는 곳과 방향)를 움직임 찾기에 참고해요.\n"
                    "자동이면 채점에서 더 좋게 나올 때만 써요.");
-        if (PixelCheckbox("움직임 시각화", &s.fgVisualize)) changed = true;
-        HelpMarker("찾아낸 움직임을 색으로 보여 줘요. 방향은 색, 빠르기는 진하기예요.");
     }
+    ImGui::BeginDisabled(fgMode == FG_MODE_RIFE);
+    if (PixelCheckbox("움직임 시각화", &s.fgVisualize)) changed = true;
+    ImGui::EndDisabled();
+    HelpMarker("찾아낸 움직임을 색으로 보여 줘요. 방향은 색, 빠르기는 진하기예요.\n"
+               "블록 매칭 방식에서만 쓸 수 있어요. RIFE는 신경망이 화면을 바로 만들어서 보여 줄 움직임이 없어요.");
+    if (PixelCheckbox("고정 UI 보호", &s.fgStillUi)) changed = true;
+    HelpMarker("체력이나 핫바처럼 늘 같은 자리에 있는 UI를 만든 프레임에서도 원래 모습 그대로 둬요.\n"
+               "멈춰 있어야 할 UI 말고 다른 곳이 어색하게 멈춰 보이면 꺼 보세요. 꺼도 저장된 상자는 지워지지 않아요.");
+    ImGui::BeginDisabled(!s.fgStillUi);
     if (PixelCheckbox("고정 UI 시각화", &s.fgShowStill)) changed = true;
+    ImGui::EndDisabled();
     HelpMarker("늘 같은 자리에 있어 지키는 UI(체력, 핫바 등)의 상자를 확대 화면에 테두리로 보여 줘요. 프레임 생성을 켰을 때만 보여요.\n"
                "실선: 이 게임에 저장된 상자예요. 숫자는 확신도(1~8)로, 확대할 때마다 다시 확인되면 올라가요.\n"
                "점선: 이번에 새로 찾은 상자예요. 화면이 20초쯤 움직이면 저장돼요.\n"

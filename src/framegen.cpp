@@ -475,6 +475,16 @@ void FrameGen::SetProfile(GameProfile* profile)
     m_profile = profile;
 }
 
+void FrameGen::SetStillUi(bool on)
+{
+    if (on == m_stillUi) return;
+    m_stillUi = on;
+    SetFeatures(m_allowedFeatures);
+    // 꺼 둔 동안 기록이 멈춰 있었으므로 다시 켤 때 처음부터 쌓는다. 상자는 남아 있어 그 안은 바로 지킨다.
+    ClearStill();
+    m_lastStillGrid = -1;
+}
+
 StillTracker* FrameGen::Tracker()
 {
     if (!m_profile || !m_still.uav || !m_fullW || !m_fullH) return nullptr;

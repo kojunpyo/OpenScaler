@@ -727,6 +727,22 @@ int RunFrameGenCiTest(ID3D11Device* device, ID3D11DeviceContext* context, const 
         check(loaded.HasRegion() && std::fabs(loaded.regionX - 0.1f) < 1e-4f && std::fabs(loaded.regionH - 0.6f) < 1e-4f, "프레임 생성 영역");
         check(loaded.stillBoxes.size() == 1 && std::fabs(loaded.stillBoxes[0].x - 0.05f) < 1e-4f && loaded.stillBoxes[0].confidence == 3.0f,
               "고정 UI 상자");
+
+        // 확대 중에 다른 학습 데이터를 가져오는 것과 같은 순서 (AppImportProfile)
+        GameProfile active;
+        auto frame = Render(scenes.front().shade, 0.0f, w, h);
+        fg.TestLoadFrame(0, frame.data(), w, h);
+        fg.SetProfile(&active);
+        active = loaded;
+        fg.ProfileReloaded();
+        check(active.still.Begun() && active.still.Result().size() == 1, "확대 중에 가져와도 고정 UI 상자가 남음");
+        fg.SetStillUi(false);
+        check(fg.Features() == (FG_FEATURE_CUT | FG_FEATURE_PACING) && active.stillBoxes.size() == 1, "고정 UI 보호를 끄면 그 처리만 빼고 상자는 남김");
+        fg.SetFeatures(FG_FEATURE_ALL);
+        check(!(fg.Features() & FG_FEATURE_STILL), "끈 채로 처리를 다시 정해도 꺼져 있음");
+        fg.SetStillUi(true);
+        check(fg.Features() == FG_FEATURE_ALL, "다시 켜면 원래 처리로 돌아옴");
+        fg.SetProfile(nullptr);
     }
 
     // 4. 고정 UI 상자 좇기: 화면을 흉내 낸 격자를 넣는다 ------------------------------------------

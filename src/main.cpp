@@ -126,6 +126,7 @@ static void LoadSettings()
         g_settings.fgPreset = preset == FG_PRESET_NO_MAP ? FG_PRESET_NO_MAP : FG_PRESET_AUTO;
     }
     g_settings.fgLearn = GetPrivateProfileIntW(kSettingsSection, L"FgLearn", g_settings.fgLearn, file) != 0;
+    g_settings.fgStillUi = GetPrivateProfileIntW(kSettingsSection, L"FgStillUi", g_settings.fgStillUi, file) != 0;
     {
         // 예전 키(SlowMoTargetFps)는 기본값 120이 저장돼 있어 읽지 않는다. 새 키의 기본값은 모니터 주사율이다.
         const int fps = (int)GetPrivateProfileIntW(kSettingsSection, L"SlowMoHz", g_settings.slowMoTargetFps, file);
@@ -151,6 +152,7 @@ static void SaveSettings()
     WritePrivateProfileStringW(kSettingsSection, L"FgGenerator", std::to_wstring(g_settings.fgGenerator).c_str(), file);
     WritePrivateProfileStringW(kSettingsSection, L"FgPreset", std::to_wstring(g_settings.fgPreset).c_str(), file);
     WritePrivateProfileStringW(kSettingsSection, L"FgLearn", g_settings.fgLearn ? L"1" : L"0", file);
+    WritePrivateProfileStringW(kSettingsSection, L"FgStillUi", g_settings.fgStillUi ? L"1" : L"0", file);
     WritePrivateProfileStringW(kSettingsSection, L"SlowMoHz", std::to_wstring(g_settings.slowMoTargetFps).c_str(), file);
     WritePrivateProfileStringW(kSettingsSection, L"SlowMoTargetFps", nullptr, file);
     WritePrivateProfileStringW(kSettingsSection, L"SlowMoSeconds", std::to_wstring(g_settings.slowMoSeconds).c_str(), file);
@@ -1430,7 +1432,7 @@ static void DrawOsd(ScalingSession* s)
     const bool slowMoMessage = g_slowMo.state == SLOWMO_OFF && Clock::now() < g_slowMo.messageUntil;
     const bool playing = g_slowMo.state == SLOWMO_PLAYING;
     const bool showSlowMo = slowMoMessage || (g_slowMo.state != SLOWMO_OFF && (!playing || g_slowMo.label));
-    const bool showStill = g_settings.fgShowStill && g_settings.frameGen && g_frameGen;
+    const bool showStill = g_settings.fgShowStill && g_settings.fgStillUi && g_settings.frameGen && g_frameGen;
     if (!showStatus && !g_settings.compare && !showSlowMo && !showStill) return;
 
     float left = (float)(s->dstScreen.left - s->monitor.left);
@@ -1612,7 +1614,7 @@ static FgOptions CurrentFgOptions(const ScalingSession* s)
     o.quality = g_settings.fgQuality;
     o.method = g_settings.fgMethod;
     o.generator = g_settings.fgGenerator;
-    o.visualize = g_settings.fgVisualize && FgModeOf(g_settings) != FG_MODE_RIFE;  // 설정 창에서도 블록 매칭일 때만 보인다
+    o.visualize = g_settings.fgVisualize && FgModeOf(g_settings) != FG_MODE_RIFE;  // 설정 창에서도 블록 매칭일 때만 켤 수 있다
     o.learn = g_settings.fgLearn;
     o.useMap = g_settings.fgPreset != FG_PRESET_NO_MAP;
     o.refreshHz = s->refreshHz;
@@ -1780,6 +1782,7 @@ static void RenderFrame()
         EnsureTexture(s->midTex, s->midSrv, &s->midRtv, s->midW, s->midH, dstW, dstH);
 
         // 프레임 생성: 켜져 있으면 업스케일에 들어갈 영상을 합성 결과로 바꾼다.
+        if (g_frameGen) g_frameGen->SetStillUi(g_settings.fgStillUi);
         ID3D11ShaderResourceView* displaySrv = s->srcSrv.get();
         ID3D11ShaderResourceView* compareSrv = displaySrv;
         UINT contentW = s->srcW, contentH = s->srcH;

@@ -116,6 +116,7 @@ jobs:
           Copy-Item third_party/fsr/license.txt dist/OpenScaler/LICENSE-AMD-FSR.txt
           Copy-Item third_party/imgui/LICENSE.txt dist/OpenScaler/LICENSE-ImGui.txt
           Copy-Item third_party/neodgm/OFL.txt dist/OpenScaler/LICENSE-NeoDunggeunmo-OFL.txt
+          Copy-Item third_party/mjp/LICENSE.txt dist/OpenScaler/LICENSE-MJP-Bicubic.txt
           Compress-Archive -Path dist/OpenScaler -DestinationPath dist/OpenScaler-windows-x64.zip
 
       - uses: actions/upload-artifact@v7
