@@ -467,6 +467,7 @@ enum RegionWizard { WIZARD_NONE, WIZARD_ASK, WIZARD_COMPUTING, WIZARD_EVERYWHERE
 static int g_wizard = WIZARD_NONE;
 static bool g_wizardReturnMenu = false;   // 팝업에서 "예"를 눌렀으면 영역 지정이 끝난 뒤 메뉴를 다시 연다
 static void SetOverlayMenu(bool open);
+static void SetWizard(int state);
 static const double kWizardSeconds = 10.0;  // "예"를 누른 뒤 이만큼 모아 추천한다
 static bool g_autoOverlay = false;  // 확대를 시작하면 메뉴와 팝업을 띄운다 (설정 창을 쓸 때. --no-gui 측정과 시험에서는 끈다)
 static bool g_overlayInteractive = false;  // 지금 확대 화면 창이 마우스를 받는지 (메뉴나 버튼이 있는 팝업이 떠 있을 때)
@@ -555,6 +556,8 @@ static struct RegionEditor {
     POINT dragStart{};
     RECT dragStartRc{};
     int minSize = 32;  // 창 좌표의 최소 크기
+    bool offer = false;          // "영역을 추천해드릴까요?"를 띄운다 (확대 시작 팝업에서 "예"로 열었을 때)
+    RECT offerBox{}, offerYes{}, offerNo{};  // 그 상자와 버튼 (창 좌표, 그릴 때 정한다)
 } g_region;
 
 static const int kRegionGrip = 12;  // 테두리를 잡을 수 있는 두께 (픽셀)
@@ -659,6 +662,44 @@ static void RegionPaint()
     GdiFlush();
     for (int y = std::max(0L, box.top); y < std::min((LONG)h, box.bottom); y++)
         for (int x = std::max(0L, box.left); x < std::min((LONG)w, box.right); x++) px[(size_t)y * w + x] |= 0xFF000000;
+
+    // "영역을 추천해드릴까요? [예] [아니오]": 안내 상자 바로 아래(안내가 아래쪽이면 바로 위)에 둔다.
+    g_region.offerBox = g_region.offerYes = g_region.offerNo = RECT{};
+    if (g_region.offer) {
+        const wchar_t* question = L"영역을 추천해드릴까요?";
+        const wchar_t* yes = L"예";
+        const wchar_t* no = L"아니오";
+        SIZE qs{}, ys{}, ns{};
+        GetTextExtentPoint32W(dc, question, (int)wcslen(question), &qs);
+        GetTextExtentPoint32W(dc, yes, (int)wcslen(yes), &ys);
+        GetTextExtentPoint32W(dc, no, (int)wcslen(no), &ns);
+        const int pad = 12, gap = fontPx / 2, btnPad = fontPx / 2, btnH = qs.cy + 8;
+        const int yesW = ys.cx + btnPad * 2, noW = ns.cx + btnPad * 2;
+        const int boxW = pad + qs.cx + gap * 2 + yesW + gap + noW + pad, boxH = btnH + 16;
+        const bool below = box.top < h / 2;
+        RECT ob = { (w - boxW) / 2, below ? box.bottom + 12 : box.top - 12 - boxH, (w + boxW) / 2, 0 };
+        ob.bottom = ob.top + boxH;
+        const int by = ob.top + (boxH - btnH) / 2;
+        RECT yb = { ob.left + pad + qs.cx + gap * 2, by, 0, by + btnH };
+        yb.right = yb.left + yesW;
+        RECT nb = { yb.right + gap, by, yb.right + gap + noW, by + btnH };
+        fill(ob.left - 3, ob.top - 3, ob.right + 3, ob.bottom + 3, kSkyLight);
+        fill(ob.left, ob.top, ob.right, ob.bottom, 0xFFFFFFFF);
+        for (const RECT& b : { yb, nb }) {
+            fill(b.left, b.top, b.right, b.bottom, kSky);
+            fill(b.left + 3, b.top + 3, b.right - 3, b.bottom - 3, 0xFFFFFFFF);
+        }
+        GdiFlush();
+        TextOutW(dc, ob.left + pad, ob.top + (boxH - qs.cy) / 2, question, (int)wcslen(question));
+        TextOutW(dc, yb.left + btnPad, yb.top + (btnH - ys.cy) / 2, yes, (int)wcslen(yes));
+        TextOutW(dc, nb.left + btnPad, nb.top + (btnH - ns.cy) / 2, no, (int)wcslen(no));
+        GdiFlush();
+        for (int y = std::max(0L, ob.top); y < std::min((LONG)h, ob.bottom); y++)
+            for (int x = std::max(0L, ob.left); x < std::min((LONG)w, ob.right); x++) px[(size_t)y * w + x] |= 0xFF000000;
+        g_region.offerBox = ob;
+        g_region.offerYes = yb;
+        g_region.offerNo = nb;
+    }
     SelectObject(dc, oldFont);
     DeleteObject(font);
 
@@ -674,6 +715,7 @@ static void RegionPaint()
 }
 
 static void RegionEditEnd(bool save);
+static void RegionEditToRecommend();
 
 static LRESULT CALLBACK RegionEditorProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 {
@@ -682,9 +724,11 @@ static LRESULT CALLBACK RegionEditorProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM 
         POINT p;
         GetCursorPos(&p);
         ScreenToClient(hwnd, &p);
-        const int hit = g_region.drag ? g_region.drag : RegionHit(p);
+        const bool onOffer = !g_region.drag && g_region.offer && PtInRect(&g_region.offerBox, p);
+        const int hit = onOffer ? DRAG_NONE : g_region.drag ? g_region.drag : RegionHit(p);
         LPCWSTR cursor = IDC_ARROW;
-        if (hit == DRAG_MOVE) cursor = IDC_SIZEALL;
+        if (onOffer && (PtInRect(&g_region.offerYes, p) || PtInRect(&g_region.offerNo, p))) cursor = IDC_HAND;
+        else if (hit == DRAG_MOVE) cursor = IDC_SIZEALL;
         else if (hit == (DRAG_LEFT | DRAG_TOP) || hit == (DRAG_RIGHT | DRAG_BOTTOM)) cursor = IDC_SIZENWSE;
         else if (hit == (DRAG_RIGHT | DRAG_TOP) || hit == (DRAG_LEFT | DRAG_BOTTOM)) cursor = IDC_SIZENESW;
         else if (hit & (DRAG_LEFT | DRAG_RIGHT)) cursor = IDC_SIZEWE;
@@ -694,6 +738,15 @@ static LRESULT CALLBACK RegionEditorProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM 
     }
     case WM_LBUTTONDOWN: {
         POINT p = { (short)LOWORD(lp), (short)HIWORD(lp) };
+        if (g_region.offer && PtInRect(&g_region.offerBox, p)) {
+            if (PtInRect(&g_region.offerYes, p)) {
+                RegionEditToRecommend();
+            } else if (PtInRect(&g_region.offerNo, p)) {
+                g_region.offer = false;  // 직접 지정한다
+                RegionPaint();
+            }
+            return 0;
+        }
         g_region.drag = RegionHit(p);
         if (g_region.drag) {
             g_region.dragStart = p;
@@ -786,12 +839,27 @@ static void RegionEditEnd(bool save)
     HWND hwnd = g_region.hwnd;
     g_region.hwnd = nullptr;
     g_region.drag = DRAG_NONE;
+    g_region.offer = false;
     DestroyWindow(hwnd);
     // 확대 시작 팝업에서 이어진 영역 지정이면, 저장하든 취소하든 끝난 뒤 메뉴를 다시 연다.
     if (g_wizardReturnMenu) {
         g_wizardReturnMenu = false;
         SetOverlayMenu(true);
     }
+}
+
+// 편집 창의 "영역을 추천해드릴까요?"에서 "예": 편집 창을 닫고 추천 영역을 계산한다. 다 되면 추천 영역으로 편집 창을 다시 띄운다.
+// 편집 창을 띄운 동안에도 게임 화면의 변화는 모이므로, 그동안 10초가 지났으면 바로 나온다.
+static void RegionEditToRecommend()
+{
+    if (!g_region.hwnd) return;
+    HWND hwnd = g_region.hwnd;
+    g_region.hwnd = nullptr;
+    g_region.drag = DRAG_NONE;
+    g_region.offer = false;
+    DestroyWindow(hwnd);
+    SetWizard(WIZARD_COMPUTING);
+    if (g_scaling) SetForegroundWindow(g_scaling->target);  // 계산하는 동안 게임을 계속할 수 있게 포커스를 돌려준다
 }
 
 static void RegionClear()
@@ -1948,9 +2016,18 @@ static void RenderFrame()
                         AppSettingsChanged();
                     }
                     if (g_frameGen) g_frameGen->ResetChange();
-                    g_overlayMenu = false;  // 계산하는 동안은 메뉴를 숨겨 게임 화면이 보이고 마우스도 게임으로 가게 한다
+                    g_overlayMenu = false;  // 편집과 계산 동안은 메뉴를 숨긴다
                     g_wizardReturnMenu = true;  // 영역 지정이 끝나면 메뉴를 다시 연다
-                    SetWizard(WIZARD_COMPUTING);
+                    // 바로 직접 지정하게 편집 창을 띄우고, 그 위에서 추천을 받을지 묻는다 (2026-12-05 사용자 요청:
+                    // 추천부터 하면 10초를 기다려야 하고, 맞지 않으면 어차피 다시 다듬어야 했다).
+                    SetWizard(WIZARD_NONE);
+                    g_region.offer = true;
+                    RegionEditBegin();
+                    if (!g_region.hwnd) {  // 편집 창을 띄우지 못했으면 메뉴로 돌아간다
+                        g_region.offer = false;
+                        g_wizardReturnMenu = false;
+                        SetOverlayMenu(true);
+                    }
                     break;
                 case OVERLAY_ACTION_NO: SetWizard(WIZARD_NONE); break;
                 case OVERLAY_ACTION_MANUAL:

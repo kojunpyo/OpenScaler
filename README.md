@@ -204,18 +204,20 @@ https://github.com/user-attachments/assets/7387d8a8-45f5-4cda-93b2-8efbf0d3e3e7
 
 <table>
 <tr>
-<td align="center" width="33%"><img src="docs/usage_ask.png" alt="프레임 생성 영역을 지정할까요? 팝업"></td>
-<td align="center" width="33%"><img src="docs/usage_computing.png" alt="추천 영역 계산 중"></td>
-<td align="center" width="33%"><img src="docs/usage_edit.png" alt="영역 편집 창"></td>
+<td align="center" width="25%"><img src="docs/usage_ask.png" alt="프레임 생성 영역을 지정할까요? 팝업"></td>
+<td align="center" width="25%"><img src="docs/usage_offer.png" alt="영역 편집 창 위의 영역을 추천해드릴까요? 예, 아니오"></td>
+<td align="center" width="25%"><img src="docs/usage_computing.png" alt="추천 영역 계산 중"></td>
+<td align="center" width="25%"><img src="docs/usage_edit.png" alt="영역 편집 창"></td>
 </tr>
 <tr>
 <td align="center">① 확대를 시작하면 묻는 팝업</td>
-<td align="center">② <b>예</b>를 누르면 추천 영역 계산</td>
-<td align="center">③ 추천 영역을 다듬고 Enter로 저장</td>
+<td align="center">② 편집 창의 영역 추천 제안</td>
+<td align="center">③ <b>예</b>를 누르면 추천 영역 계산</td>
+<td align="center">④ 영역을 다듬고 Enter로 저장</td>
 </tr>
 </table>
 
-**프레임 생성 영역 지정**: 팝업에서 **예**를 누르면 위쪽에 "추천 영역 계산 중..."이 뜹니다. 10초쯤 게임을 계속하면 자주 움직인 곳을 감싼 영역이 편집 창에 그려지고, 테두리를 끌어 크기를, 안쪽을 끌어 위치를 다듬은 뒤 Enter로 저장합니다 (Esc는 취소, 계산 중 취소는 Alt+Shift+M). 저장하거나 취소하면 메뉴가 다시 열립니다. 화면 대부분이 움직이는 게임이면 직접 지정할지 묻습니다. 프레임 생성이 꺼져 있었다면 **예**를 누를 때 켭니다. 프레임 생성은 메뉴, 설정 창, **Alt+Shift+F**로도 켜고 끕니다.
+**프레임 생성 영역 지정**: 팝업에서 **예**를 누르면 영역 편집 창이 열리고, 위쪽에서 영역을 추천받을지 묻습니다. **아니오**를 누르면 바로 직접 지정하고, **예**를 누르면 10초쯤 게임을 계속하는 동안 자주 움직인 곳을 찾아 편집 창에 그려 줍니다 (계산 중 취소는 Alt+Shift+M). 테두리를 끌어 크기를, 안쪽을 끌어 위치를 정한 뒤 Enter로 저장합니다 (Esc는 취소). 저장하거나 취소하면 메뉴가 다시 열립니다. 화면 대부분이 움직이는 게임이면 직접 지정할지 묻습니다. 프레임 생성이 꺼져 있었다면 **예**를 누를 때 켭니다. 프레임 생성은 메뉴, 설정 창, **Alt+Shift+F**로도 켜고 끕니다.
 
 <p align="center"><img src="docs/overlay_menu.png" width="720" alt="확대 화면 위 메뉴"></p>
 
