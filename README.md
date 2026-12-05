@@ -18,6 +18,8 @@
 
 > 30fps 영상을 640×360 창에서 2560×1440으로 확대. 왼쪽 일반 확대 30fps, 오른쪽 OpenScaler(FSR 1.0 + RIFE) 60fps. 차이를 보기 쉽도록 0.5배속으로 재생합니다. 영상: [Why is NieR: Automata's combat so satisfying?](https://www.youtube.com/watch?v=z6La_S9YoJ4) (Shen One)
 
+사용하는 모습은 [3.2 사용법](#32-사용법)의 영상에서 볼 수 있습니다.
+
 ---
 
 ## 목차
@@ -180,6 +182,10 @@ UI를 충분히 본 뒤에는, 만든 프레임에서 원래 색을 벗어난 �
 - 이 문서의 모든 측정은 GTX 1060 노트북에서 했습니다. OpenScaler는 게임과 그래픽카드를 나눠 쓰므로, 그래픽카드를 이미 한계까지 쓰는 게임에서는 게임 fps가 떨어질 수 있습니다. RIFE는 블록 매칭보다 무겁습니다 ([8. 알려진 한계](#8-알려진-한계)).
 
 ### 3.2 사용법
+
+https://github.com/user-attachments/assets/7387d8a8-45f5-4cda-93b2-8efbf0d3e3e7
+
+> 간단한 시연 영상입니다. 영상 용량 제한 때문에 실제 사용할 때보다 품질이 떨어집니다.
 
 <p align="center"><img src="docs/gui.png" width="480" alt="설정 창"></p>
 
