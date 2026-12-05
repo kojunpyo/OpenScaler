@@ -950,6 +950,22 @@ static void UpdateCursor(ScalingSession* s)
 
     if (PtInRect(&src, p)) return;  // 원본 창 안에서 움직이는 중
 
+    // 원본 창에서 멀리 떨어진 곳으로 한 번에 옮겨졌으면 가장자리를 넘어간 것이 아니다 (다른 프로그램이나 입력 장치가
+    // 커서를 옮김). 나가는 것으로 보면 원본 창 모서리에 붙잡혀, 메뉴를 열 때마다 커서가 화면 구석에 나타났다.
+    // 확대 화면 위면 그 자리에 맞춰 다시 옮기고, 밖이면 그 자리에 둔 채 시스템 커서를 보인다.
+    const POINT edgeNear = ClampToRect(p, src);
+    const LONG slop = std::max<LONG>(48, std::max(src.right - src.left, src.bottom - src.top) / 8);
+    if (std::abs(p.x - edgeNear.x) > slop || std::abs(p.y - edgeNear.y) > slop) {
+        if (PtInRect(&dst, p)) {
+            POINT target = DstToSrc(s, p);
+            SetCursorPos(target.x, target.y);
+        } else {
+            s->cursorMapped = false;
+            ShowSystemCursor(true);
+        }
+        return;
+    }
+
     // 원본 창 밖으로 나가려 한다: 확대 화면의 같은 가장자리 바로 바깥으로 내보낸다.
     POINT edge = ClampToRect(p, src);
     POINT out = SrcToDst(s, edge);
